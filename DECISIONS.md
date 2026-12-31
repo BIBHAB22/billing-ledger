@@ -1,0 +1,65 @@
+# Decisions
+
+Draft — extended as the system is built.
+
+## Conflicting requirements
+
+### 1. Gapless invoice numbers vs. issuing invoices while the main database is down
+A gapless sequence needs one authority that knows the last number used. If the
+database that holds it is unreachable, any number handed out elsewhere can
+collide with or skip a number assigned by the database.
+**Protect:** gapless numbering (it is a legal requirement in many jurisdictions).
+**Give up:** the number is not always immediate. While the database is down, the
+API will accept the invoice request into a durable local spool and answer
+`202 Accepted` with a provisional reference; the number is assigned, in spool
+order, when the database returns. *(Spool: not built yet.)*
+
+### 2. Ledger history can never change vs. personal data must be completely erased
+**Protect:** both, by keeping personal data out of the ledger. Ledger rows and
+invoices reference only a random customer UUID. Name, email and address are
+encrypted with a per-customer AES-GCM key; erasure deletes that key and the
+ciphertext ("crypto-shredding").
+**Give up:** a tenant's free-text that contains personal data (an invoice line
+description such as "Consulting for Jane Doe") cannot be erased from history.
+Backups keep the key until they expire. In production the keys would be
+wrapped by a KMS master key.
+
+### 3. The payment provider is called exactly once
+Over a network that can time out after the provider took the money, "exactly
+once" delivery cannot be guaranteed: after a timeout the caller cannot know
+whether the call happened. **Protect:** exactly-once *effect*. Each payment has
+one idempotency key, stored before the first call; retries reuse it and the
+provider deduplicates; after a timeout we query the provider by that key before
+deciding anything. *(Payments: not built yet.)*
+
+### 4. Clients never see each other's data, even if a developer forgets a filter
+Met in the database, not the application: row-level security on every tenant
+table, `FORCE ROW LEVEL SECURITY`, and the API connects as `billing_app`, which
+is neither the table owner nor allowed to bypass RLS. The tenant is set per
+transaction with `set_config(..., true)` so it cannot leak across pooled
+connections. **Give up:** cross-tenant work (job dispatch, `make verify`) uses a
+separate `billing_system` role that does bypass RLS; that code path is small
+and read-only except for the job table.
+
+## Other decisions
+- **Rounding:** line amounts exact; total rounded once, half-to-even; lines
+  allocated by largest remainder so they always sum to the total
+  (`app/domain/money.py`, property-tested).
+- **Tiers** are graduated and cumulative per customer, meter and period, consumed
+  in `(occurred_at, event_id)` order, so arrival order and batch boundaries never
+  change a price. A mid-period price change keeps the tier position.
+- **Time zone:** all periods and effective dates are UTC.
+- **Financial year:** per tenant, default starting April; labelled by the
+  calendar year in which it starts.
+- **Late window:** events older than 72 h at receipt are rejected per event, not
+  per batch.
+- **Corrections** reuse the `event_id` with a higher `revision`; resending the
+  same revision with different content is rejected as a conflict.
+
+## Approaches considered and rejected
+- **A Postgres `SEQUENCE` for invoice numbers.** Fast, but sequences are not
+  transactional: a rolled-back insert burns a number and leaves a gap.
+  Rejected for a counter row updated in the invoice's own transaction.
+- **One global hash chain for the whole ledger.** Simplest to verify, but every
+  posting from every tenant would serialise on one row lock. Rejected for one
+  chain per tenant, which also lets one tenant's ledger be verified alone.
