@@ -17,11 +17,13 @@ env: .env ## Generate .env with random database passwords (never committed)
 
 up: .env frontend ## Start the whole system from a clean checkout
 	$(COMPOSE) up -d --build --wait
-	@echo "UI: http://localhost:8080   API: http://localhost:8080/api"
+	@echo "UI: http://localhost:$${LB_PORT:-8088}   API: http://localhost:$${LB_PORT:-8088}/api"
 
 frontend:
-	@if [ ! -f frontend/dist/index.html ]; then \
+	@if [ -f frontend/package.json ]; then \
 	  docker run --rm -v "$$PWD/frontend:/w" -w /w node:22-alpine sh -c "npm ci && npm run build"; \
+	else \
+	  mkdir -p frontend/dist && echo "<p>UI not built yet</p>" > frontend/dist/index.html; \
 	fi
 
 down:
