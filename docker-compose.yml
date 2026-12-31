@@ -1,0 +1,93 @@
+# Topology: 3 API processes behind nginx, 2 workers, PostgreSQL, a simulated
+# payment provider. CPU/memory limits add up to the 4 CPU / 8 GB budget.
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  environment: &backend-env
+    APP_DATABASE_URL: postgresql://billing_app:billing_app@db:5432/billing
+    SYSTEM_DATABASE_URL: postgresql://billing_system:billing_system@db:5432/billing
+    OWNER_DATABASE_URL: postgresql://postgres:postgres@db:5432/billing
+    PROVIDER_URL: http://provider:8100
+    SPOOL_DIR: /spool
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+x-api: &api
+  <<: *backend
+  command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+  deploy: { resources: { limits: { cpus: "0.5", memory: 512M } } }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+
+x-worker: &worker
+  <<: *backend
+  command: ["python", "-m", "app.worker"]
+  deploy: { resources: { limits: { cpus: "0.35", memory: 512M } } }
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: billing
+    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "max_connections=200",
+              "-c", "synchronous_commit=on", "-c", "work_mem=32MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d billing"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    deploy: { resources: { limits: { cpus: "1.5", memory: 3G } } }
+    ports: ["5432:5432"]
+
+  migrate:
+    build: ./backend
+    command: ["python", "-m", "scripts.migrate"]
+    environment:
+      OWNER_DATABASE_URL: postgresql://postgres:postgres@db:5432/billing
+    depends_on:
+      db: { condition: service_healthy }
+
+  api1: { <<: *api }
+  api2: { <<: *api }
+  api3: { <<: *api }
+
+  worker1:
+    <<: *worker
+    environment: { <<: *backend-env, WORKER_ID: worker1 }
+    volumes: [spool:/spool]
+  worker2:
+    <<: *worker
+    environment: { <<: *backend-env, WORKER_ID: worker2 }
+    volumes: [spool:/spool]
+
+  provider:
+    build: ./backend
+    command: ["uvicorn", "provider.app:app", "--host", "0.0.0.0", "--port", "8100", "--no-access-log"]
+    restart: unless-stopped
+    environment:
+      PROVIDER_DB: /data/provider.sqlite3
+      WEBHOOK_URL: http://lb/api/webhooks/provider
+    volumes: [providerdata:/data]
+    deploy: { resources: { limits: { cpus: "0.15", memory: 256M } } }
+
+  lb:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro
+    ports: ["8080:80"]
+    depends_on: [api1, api2, api3]
+    deploy: { resources: { limits: { cpus: "0.15", memory: 128M } } }
+
+volumes:
+  pgdata:
+  providerdata:
+  spool:
