@@ -186,3 +186,73 @@ async def get_balance(customer_id: UUID, tenant: TenantDep, on: date, as_of: dat
     async with db.tenant_tx(tenant.id) as conn:
         bal = await ledger.balance(conn, tenant.id, "AR", str(customer_id), on, as_of)
     return {"customer_id": customer_id, "on": on, "as_of": as_of, "receivable": str(bal)}
+
+
+# --- Prices ----------------------------------------------------------------
+class TierModel(BaseModel):
+    up_to: Decimal | None = Field(default=None, gt=0)
+    unit_price: Decimal = Field(ge=0, max_digits=20, decimal_places=10)
+
+
+class PriceIn(BaseModel):
+    meter: str = Field(min_length=1, max_length=100)
+    effective_from: date
+    tiers: list[TierModel] = Field(min_length=1, max_length=20)
+    note: str = ""
+
+
+@app.post("/v1/prices", status_code=201)
+async def create_price(body: PriceIn, tenant: TenantDep):
+    """A new price version. effective_from may be in the past: invoices already
+    issued do not change; the next close bills the difference as adjustments."""
+    from uuid import uuid4
+    from .domain.pricing import PriceVersion, Tier
+    try:
+        PriceVersion("check", body.effective_from, datetime.now(),
+                     tuple(Tier(t.up_to, t.unit_price) for t in body.tiers))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    tiers = [{"up_to": None if t.up_to is None else str(t.up_to), "unit_price": str(t.unit_price)} for t in body.tiers]
+    vid = uuid4()
+    async with db.tenant_tx(tenant.id) as conn:
+        import json
+        row = await (await conn.execute(
+            """INSERT INTO price_versions (id, tenant_id, meter, effective_from, tiers, note)
+               VALUES (%s, %s, %s, %s, %s::jsonb, %s) RETURNING id, recorded_at""",
+            (vid, tenant.id, body.meter, body.effective_from, json.dumps(tiers), body.note))).fetchone()
+    return row
+
+
+# --- Period close ----------------------------------------------------------
+@app.post("/v1/periods/{month}/close", status_code=202)
+async def start_close(month: date, tenant: TenantDep):
+    from .services import close
+    try:
+        async with db.tenant_tx(tenant.id) as conn:
+            run = await close.start(conn, tenant.id, month)
+    except close.CloseError as e:
+        raise HTTPException(409, str(e))
+    return _run_view(run)
+
+
+@app.get("/v1/close-runs/{run_id}")
+async def get_close_run(run_id: UUID, tenant: TenantDep):
+    async with db.tenant_tx(tenant.id) as conn:
+        run = await (await conn.execute("SELECT * FROM close_runs WHERE id = %s", (run_id,))).fetchone()
+    if not run:
+        raise HTTPException(404)
+    return _run_view(run)
+
+
+@app.post("/v1/close-runs/{run_id}/recalculate")
+async def recalculate_close(run_id: UUID, tenant: TenantDep):
+    from .services import close
+    ok, detail = await close.recalculate(tenant.id, run_id)
+    return {"identical": ok, "detail": detail}
+
+
+def _run_view(run: dict) -> dict:
+    out = dict(run)
+    if out.get("result_hash") is not None:
+        out["result_hash"] = bytes(out["result_hash"]).hex()
+    return out

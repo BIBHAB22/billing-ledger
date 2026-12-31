@@ -55,11 +55,34 @@ and read-only except for the job table.
   per batch.
 - **Corrections** reuse the `event_id` with a higher `revision`; resending the
   same revision with different content is rejected as a conflict.
+- **Period close cutoff:** a close freezes `cutoff_at` when it starts and sees
+  only usage received and prices recorded up to then. That is what makes a
+  recalculation identical, and it is how a month can close while its usage
+  still arrives: anything after the cutoff is billed by the next close.
+- **Late usage, corrections and back-dated prices are all one mechanism:** at
+  each close, every earlier month that changed since the previous cutoff is
+  re-rated with current knowledge and compared with what was billed for it;
+  the difference becomes adjustment lines on this month's invoice, each linked
+  to its original month (`service_month`) and to the events involved, with
+  negative quantities for superseded revisions. Issued invoices never change.
+- **Months close in order** per tenant, so earlier billing is final when a
+  later month is restated against it.
+- **A close invoices one customer per transaction**, together with its progress
+  counter. A crash loses at most the customer in flight; replaying is safe
+  because the invoice request key is `close:<run>:<customer>`.
+- **Job leases are 15 s** and renewed after each customer, so a crashed worker's
+  close resumes on another worker within about 15 s.
 
 ## Approaches considered and rejected
 - **A Postgres `SEQUENCE` for invoice numbers.** Fast, but sequences are not
   transactional: a rolled-back insert burns a number and leaves a gap.
   Rejected for a counter row updated in the invoice's own transaction.
+- **Re-opening a closed month to add late usage.** Simple, but it changes an
+  issued invoice and every report built on it. Rejected for adjustments in the
+  next open period.
+- **Closing a month as one big transaction.** Atomic, but a crash after
+  hours of work loses it all, and it holds locks for the whole close. Rejected
+  for per-customer transactions with idempotent replay.
 - **One global hash chain for the whole ledger.** Simplest to verify, but every
   posting from every tenant would serialise on one row lock. Rejected for one
   chain per tenant, which also lets one tenant's ledger be verified alone.

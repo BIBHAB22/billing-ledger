@@ -10,22 +10,12 @@ import asyncio
 import logging
 import signal
 import traceback
-from typing import Awaitable, Callable
 
 from . import db
 from .config import settings
+from .jobs import HANDLERS, LEASE_SECONDS
 
 log = logging.getLogger("worker")
-LEASE_SECONDS = 60
-Handler = Callable[[dict], Awaitable[None]]
-HANDLERS: dict[str, Handler] = {}
-
-
-def handler(kind: str):
-    def register(fn: Handler) -> Handler:
-        HANDLERS[kind] = fn
-        return fn
-    return register
 
 
 async def claim() -> dict | None:

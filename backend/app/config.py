@@ -33,6 +33,7 @@ def conninfo(user: str, password_env: str | None, dbname: str | None = None) -> 
         user=user,
         password=(os.environ.get(password_env) if password_env else None) or None,
         connect_timeout=3,
+        options="-c TimeZone=UTC",   # months and effective dates are UTC everywhere
     )
 
 
