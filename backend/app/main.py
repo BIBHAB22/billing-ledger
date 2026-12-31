@@ -256,3 +256,63 @@ def _run_view(run: dict) -> dict:
     if out.get("result_hash") is not None:
         out["result_hash"] = bytes(out["result_hash"]).hex()
     return out
+
+
+# --- Payments --------------------------------------------------------------
+class PaymentIn(BaseModel):
+    invoice_id: UUID
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=2)
+
+
+@app.post("/v1/payments", status_code=202)
+async def create_payment(body: PaymentIn, tenant: TenantDep,
+                         idempotency_key: Annotated[str, Header(min_length=8, max_length=200)]):
+    """Accepted, not done: a worker submits it to the provider and the outcome
+    arrives by API response, lookup or notification."""
+    from .services import payments
+    try:
+        async with db.tenant_tx(tenant.id) as conn:
+            row, created = await payments.create(conn, tenant.id, body.invoice_id, body.amount, idempotency_key)
+    except LookupError:
+        raise HTTPException(404, "invoice not found")
+    except payments.PaymentError as e:
+        raise HTTPException(409, str(e))
+    return {**row, "replayed": not created}
+
+
+@app.get("/v1/payments/{payment_id}")
+async def get_payment(payment_id: UUID, tenant: TenantDep):
+    async with db.tenant_tx(tenant.id) as conn:
+        row = await (await conn.execute("SELECT * FROM payments WHERE id = %s", (payment_id,))).fetchone()
+    if not row:
+        raise HTTPException(404)
+    return row
+
+
+@app.post("/webhooks/provider")
+async def provider_webhook(request: Request):
+    """Signed by the provider; not an API-key route. Tenant comes from the charge."""
+    import hashlib
+    import hmac
+    import json
+    from .config import settings
+    from .services import payments
+    raw = await request.body()
+    expected = hmac.new(settings.webhook_secret.encode(), raw, hashlib.sha256).hexdigest()
+    if not settings.webhook_secret or not hmac.compare_digest(expected, request.headers.get("X-Provider-Signature", "")):
+        raise HTTPException(401, "bad signature")
+    event = json.loads(raw)
+    try:
+        tenant_id = UUID(event["charge"]["merchant"])
+    except (KeyError, ValueError):
+        raise HTTPException(422, "notification without a valid merchant")
+    async with db.tenant_tx(tenant_id) as conn:
+        result = await payments.on_notification(conn, tenant_id, event)
+    return {"result": result}
+
+
+@app.get("/v1/reconciliation")
+async def get_reconciliation(tenant: TenantDep):
+    from .services import reconcile
+    from .services.provider_client import get_client
+    return await reconcile.reconcile(tenant.id, get_client())

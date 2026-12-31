@@ -43,6 +43,8 @@ class Settings:
     system_db: str = conninfo("billing_system", "SYSTEM_DB_PASSWORD")
     owner_db: str = conninfo(os.environ.get("DB_OWNER_USER", "postgres"), "DB_OWNER_PASSWORD")
     provider_url: str = os.environ.get("PROVIDER_URL", "http://localhost:8100")
+    provider_timeout: float = float(os.environ.get("PROVIDER_TIMEOUT", "3"))
+    webhook_secret: str = os.environ.get("PROVIDER_WEBHOOK_SECRET", "")
     spool_dir: str = os.environ.get("SPOOL_DIR", "./spool")
     pool_size: int = int(os.environ.get("DB_POOL_SIZE", "10"))
     late_window_hours: int = int(os.environ.get("LATE_WINDOW_HOURS", "72"))
