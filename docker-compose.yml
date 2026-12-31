@@ -14,6 +14,8 @@ x-backend: &backend
   environment: &backend-env
     <<: *db-env
     PROVIDER_URL: http://provider:8100
+    PROVIDER_TIMEOUT: "3"
+    PROVIDER_WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?run make env first}
     SPOOL_DIR: /spool
   depends_on:
     migrate:
@@ -82,6 +84,15 @@ services:
     environment:
       PROVIDER_DB: /data/provider.sqlite3
       WEBHOOK_URL: http://lb/api/webhooks/provider
+      PROVIDER_WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?run make env first}
+      # Misbehaviour; change at runtime with POST /_admin/faults.
+      FAULT_SEED: "7"
+      FAULT_ERROR_RATE: "0.05"
+      FAULT_TIMEOUT_RATE: "0.1"
+      FAULT_TIMEOUT_SECONDS: "5"         # longer than PROVIDER_TIMEOUT: the answer comes too late
+      FAULT_DECLINE_RATE: "0.05"
+      FAULT_DUPLICATE_RATE: "0.2"
+      FAULT_REORDER_RATE: "0.2"
     volumes: [providerdata:/data]
     deploy: { resources: { limits: { cpus: "0.15", memory: 256M } } }
 
