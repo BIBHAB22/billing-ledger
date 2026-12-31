@@ -16,6 +16,9 @@ from .config import settings
 from .jobs import HANDLERS, LEASE_SECONDS
 
 log = logging.getLogger("worker")
+# Exponential backoff, capped: an outage must not leave a payment waiting minutes
+# after the provider is back.
+MAX_BACKOFF_SECONDS = 30
 
 
 async def claim() -> dict | None:
@@ -39,7 +42,7 @@ async def finish(job: dict, error: str | None) -> None:
             await conn.execute("UPDATE jobs SET done_at = now(), locked_until = NULL, last_error = NULL "
                                "WHERE id = %s AND locked_by = %s", (job["id"], settings.worker_id))
         else:
-            backoff = min(300, 2 ** min(job["attempts"], 8))
+            backoff = min(MAX_BACKOFF_SECONDS, 2 ** min(job["attempts"], 8))
             await conn.execute(
                 """UPDATE jobs SET locked_until = NULL, last_error = %s,
                           run_after = now() + make_interval(secs => %s)
