@@ -25,17 +25,16 @@ async def _configure(conn: AsyncConnection) -> None:
 def _pool(name: str, url: str, size: int) -> AsyncConnectionPool:
     if name not in _pools:
         _pools[name] = AsyncConnectionPool(url, min_size=1, max_size=size, open=False,
-                                           configure=_configure, timeout=10,
-                                           kwargs={"connect_timeout": 3})
+                                           configure=_configure, timeout=10)
     return _pools[name]
 
 
 def app_pool() -> AsyncConnectionPool:
-    return _pool("app", settings.app_db_url, settings.pool_size)
+    return _pool("app", settings.app_db, settings.pool_size)
 
 
 def system_pool() -> AsyncConnectionPool:
-    return _pool("system", settings.system_db_url, 4)
+    return _pool("system", settings.system_db, 4)
 
 
 async def open_pools() -> None:

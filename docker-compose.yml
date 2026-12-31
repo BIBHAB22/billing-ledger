@@ -1,12 +1,18 @@
 # Topology: 3 API processes behind nginx, 2 workers, PostgreSQL, a simulated
 # payment provider. CPU/memory limits add up to the 4 CPU / 8 GB budget.
+# Passwords come from .env, which `make env` generates with random values.
+x-db-env: &db-env
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: billing
+  APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run make env first}
+  SYSTEM_DB_PASSWORD: ${SYSTEM_DB_PASSWORD:?run make env first}
+
 x-backend: &backend
   build: ./backend
   restart: unless-stopped
   environment: &backend-env
-    APP_DATABASE_URL: postgresql://billing_app:billing_app@db:5432/billing
-    SYSTEM_DATABASE_URL: postgresql://billing_system:billing_system@db:5432/billing
-    OWNER_DATABASE_URL: postgresql://postgres:postgres@db:5432/billing
+    <<: *db-env
     PROVIDER_URL: http://provider:8100
     SPOOL_DIR: /spool
   depends_on:
@@ -33,7 +39,7 @@ services:
     image: postgres:17
     restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?run make env first}
       POSTGRES_DB: billing
     command: ["postgres", "-c", "shared_buffers=1GB", "-c", "max_connections=200",
               "-c", "synchronous_commit=on", "-c", "work_mem=32MB"]
@@ -50,7 +56,9 @@ services:
     build: ./backend
     command: ["python", "-m", "scripts.migrate"]
     environment:
-      OWNER_DATABASE_URL: postgresql://postgres:postgres@db:5432/billing
+      <<: *db-env
+      DB_OWNER_USER: postgres
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?run make env first}
     depends_on:
       db: { condition: service_healthy }
 

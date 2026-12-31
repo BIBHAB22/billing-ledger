@@ -1,5 +1,4 @@
 """make verify: every financial rule, against the live database. Exit 1 on any finding."""
-import os
 import sys
 import time
 
@@ -7,7 +6,8 @@ from app.services.verify import run_all
 
 
 def main() -> int:
-    url = os.environ.get("SYSTEM_DATABASE_URL") or os.environ["OWNER_DATABASE_URL"]
+    from app.config import settings
+    url = settings.system_db
     t0 = time.monotonic()
     results = run_all(url)
     failed = 0

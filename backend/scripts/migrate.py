@@ -21,7 +21,9 @@ def migrate(url: str, verbose: bool = True) -> None:
         conn.execute("SELECT pg_advisory_lock(7461001)")
         try:
             for role, (env, rls) in ROLES.items():
-                pw = os.environ.get(env, role)
+                pw = os.environ.get(env)
+                if not pw:
+                    sys.exit(f"{env} is not set: run `make env` or see .env.example")
                 exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone()
                 verb = "ALTER" if exists else "CREATE"
                 conn.execute(
@@ -44,7 +46,5 @@ def migrate(url: str, verbose: bool = True) -> None:
 
 
 if __name__ == "__main__":
-    url = os.environ.get("OWNER_DATABASE_URL")
-    if not url:
-        sys.exit("OWNER_DATABASE_URL is not set")
-    migrate(url)
+    from app.config import settings
+    migrate(settings.owner_db)

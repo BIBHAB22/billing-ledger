@@ -1,24 +1,23 @@
-"""Integration tests run against a fresh database `<name>_test` on the same server."""
+"""Integration tests run against a fresh database `<DB_NAME>_test` on the same server."""
 import os
-import re
 
 import psycopg
 import pytest
 
-OWNER = os.environ.get("OWNER_DATABASE_URL", "postgresql://postgres@localhost:55432/billing")
-TEST_DB = re.sub(r"/([^/?]+)(\?|$)", r"/\1_test\2", OWNER)
-HOST = re.sub(r"^postgresql://[^@]*@", "", re.sub(r"/[^/]+$", "", OWNER))
+BASE_DB = os.environ.get("DB_NAME", "billing")
+os.environ["DB_NAME"] = f"{BASE_DB}_test"     # must happen before app.config is imported
 
-os.environ["OWNER_DATABASE_URL"] = TEST_DB
-os.environ["APP_DATABASE_URL"] = f"postgresql://billing_app:billing_app@{HOST}/{TEST_DB.rsplit('/', 1)[1]}"
-os.environ["SYSTEM_DATABASE_URL"] = f"postgresql://billing_system:billing_system@{HOST}/{TEST_DB.rsplit('/', 1)[1]}"
+from app.config import conninfo, settings  # noqa: E402
+
+TEST_DB = settings.owner_db
+ADMIN_DB = conninfo(os.environ.get("DB_OWNER_USER", "postgres"), "DB_OWNER_PASSWORD", dbname=BASE_DB)
 
 
 @pytest.fixture(scope="session")
 def database():
     from scripts.migrate import migrate
-    name = TEST_DB.rsplit("/", 1)[1]
-    with psycopg.connect(OWNER, autocommit=True) as c:
+    name = os.environ["DB_NAME"]
+    with psycopg.connect(ADMIN_DB, autocommit=True) as c:
         c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         c.execute(f'CREATE DATABASE "{name}"')
     migrate(TEST_DB, verbose=False)
