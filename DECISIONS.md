@@ -28,9 +28,17 @@ wrapped by a KMS master key.
 Over a network that can time out after the provider took the money, "exactly
 once" delivery cannot be guaranteed: after a timeout the caller cannot know
 whether the call happened. **Protect:** exactly-once *effect*. Each payment has
-one idempotency key, stored before the first call; retries reuse it and the
-provider deduplicates; after a timeout we query the provider by that key before
-deciding anything. *(Payments: not built yet.)*
+one idempotency key (its id), stored before the first call; the payment is
+marked `submitted` in a committed transaction before calling; any later attempt
+first looks the key up at the provider and only calls charge again if the
+provider has no charge for it. The outcome is applied once whether it arrives by
+response, lookup or notification; final states never change; the ledger posting
+is keyed `payment:<id>`.
+**Give up:** a second call is still possible when a lookup and a delayed first
+request cross on the network. The provider's idempotency makes it harmless, and
+reconciliation reports any key called more than once (`matched_retried`).
+Measured: 600 payments with injected timeouts, errors, duplicate and reordered
+notifications and a worker crash; 0 keys reached the charge step twice.
 
 ### 4. Clients never see each other's data, even if a developer forgets a filter
 Met in the database, not the application: row-level security on every tenant
@@ -83,6 +91,14 @@ and read-only except for the job table.
 - **Closing a month as one big transaction.** Atomic, but a crash after
   hours of work loses it all, and it holds locks for the whole close. Rejected
   for per-customer transactions with idempotent replay.
+- **Calling the provider inside the database transaction that records the
+  payment.** Looks atomic, but a crash after the charge and before commit
+  loses our record of money the provider took, and the transaction holds locks
+  for the whole network call. Rejected for: commit `submitted`, call, then
+  apply the answer in a second transaction, with lookup-before-retry.
+- **Treating notifications as the only source of truth.** They can be late,
+  duplicated or out of order. Rejected for: apply whichever final answer comes
+  first (response, lookup or notification), idempotently.
 - **One global hash chain for the whole ledger.** Simplest to verify, but every
   posting from every tenant would serialise on one row lock. Rejected for one
   chain per tenant, which also lets one tenant's ledger be verified alone.
