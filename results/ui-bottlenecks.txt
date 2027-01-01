@@ -1,0 +1,67 @@
+# UI bottlenecks: raw measurements
+# taken 2027-01-01T15:11:04Z on 3f0369f (branch feature/results-raw), through nginx on :8088
+# tenant: Northwind Analytics (2a724422-8bcd-4cf8-af51-cfb52bdf0e94)
+ledger_transactions: 2735203, invoices: 1432302, payments: 0
+
+## 1. Reconciliation: the two queries, as billing_app under row-level security
+
+### BEFORE (commit 17716b8^): scan by kind
+SELECT ref_id FROM ledger_transactions WHERE kind = 'payment'
+Seq Scan on ledger_transactions  (cost=0.00..312140.83 rows=1 width=37) (actual time=1443.957..1443.958 rows=0 loops=1)
+  Buffers: shared hit=14965 read=172848
+  Buffers: shared hit=179
+Execution Time: 1451.212 ms
+  --
+Seq Scan on ledger_transactions  (cost=0.00..312140.83 rows=1 width=37) (actual time=778.994..778.994 rows=0 loops=1)
+  Buffers: shared hit=14997 read=172816
+  Buffers: shared hit=179
+Execution Time: 785.950 ms
+  --
+Seq Scan on ledger_transactions  (cost=0.00..312140.83 rows=1 width=37) (actual time=717.787..717.787 rows=0 loops=1)
+  Buffers: shared hit=15029 read=172784
+  Buffers: shared hit=179
+Execution Time: 724.899 ms
+  --
+
+### AFTER (17716b8, current): lookup by idempotency key
+SELECT ref_id FROM ledger_transactions WHERE tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94' AND idempotency_key = ANY(ARRAY(SELECT 'payment:' || id FROM payments))
+    ->  Seq Scan on payments  (cost=0.00..0.01 rows=1 width=32) (actual time=0.002..0.002 rows=0 loops=1)
+  ->  Index Scan using ledger_transactions_tenant_id_idempotency_key_key on ledger_transactions  (cost=0.56..61.75 rows=6 width=37) (actual time=0.006..0.006 rows=0 loops=1)
+        Index Cond: ((tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid) AND (idempotency_key = ANY ((InitPlan 1).col1)))
+  Buffers: shared hit=275
+  --
+    ->  Seq Scan on payments  (cost=0.00..0.01 rows=1 width=32) (actual time=0.001..0.001 rows=0 loops=1)
+  ->  Index Scan using ledger_transactions_tenant_id_idempotency_key_key on ledger_transactions  (cost=0.56..61.75 rows=6 width=37) (actual time=0.005..0.005 rows=0 loops=1)
+        Index Cond: ((tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid) AND (idempotency_key = ANY ((InitPlan 1).col1)))
+  Buffers: shared hit=275
+  --
+    ->  Seq Scan on payments  (cost=0.00..0.01 rows=1 width=32) (actual time=0.002..0.002 rows=0 loops=1)
+  ->  Index Scan using ledger_transactions_tenant_id_idempotency_key_key on ledger_transactions  (cost=0.56..61.75 rows=6 width=37) (actual time=0.005..0.005 rows=0 loops=1)
+        Index Cond: ((tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid) AND (idempotency_key = ANY ((InitPlan 1).col1)))
+  Buffers: shared hit=275
+  --
+
+## 2. GET /v1/reconciliation through the API (current code), 5 runs
+  run 1: HTTP 200 in 0.006300s
+  run 2: HTTP 200 in 0.005720s
+  run 3: HTTP 200 in 0.005490s
+  run 4: HTTP 200 in 0.003003s
+  run 5: HTTP 200 in 0.003217s
+
+## 3. GET /v1/invoices?page=N&page_size=50 through the API, 5 runs each
+  pages: 28647
+  page 1 run 1: HTTP 200 in 0.004310s
+  page 1 run 2: HTTP 200 in 0.005504s
+  page 1 run 3: HTTP 200 in 0.003629s
+  page 1 run 4: HTTP 200 in 0.003988s
+  page 1 run 5: HTTP 200 in 0.003674s
+  page 14000 run 1: HTTP 200 in 0.003762s
+  page 14000 run 2: HTTP 200 in 0.003783s
+  page 14000 run 3: HTTP 200 in 0.003654s
+  page 14000 run 4: HTTP 200 in 0.003856s
+  page 14000 run 5: HTTP 200 in 0.003781s
+  page 28647 run 1: HTTP 200 in 0.002643s
+  page 28647 run 2: HTTP 200 in 0.002497s
+  page 28647 run 3: HTTP 200 in 0.002396s
+  page 28647 run 4: HTTP 200 in 0.002713s
+  page 28647 run 5: HTTP 200 in 0.002670s
