@@ -176,3 +176,54 @@ async def dashboard(conn: AsyncConnection, tenant_id, months: int = 12) -> dict:
         "sealed_through": sealed.isoformat() if sealed else None,
         "last_close": last_close,
     }
+
+
+# --------------------------------------------------------------------------
+# Invoice list, newest first
+# --------------------------------------------------------------------------
+async def invoice_page(conn: AsyncConnection, tenant_id, page: int, page_size: int) -> dict:
+    """One page of invoices, newest first, with exact totals.
+
+    Invoice numbers are gapless per financial year (that is the business
+    rule), so invoice_counters says exactly how many each year has, and
+    position i in the list maps straight to (year, number): every page is an
+    index range on (tenant, fy, number), however deep, with no OFFSET scan.
+    """
+    from . import customers as cust_svc
+    years = [(r["fy"], r["last_number"]) for r in await (await conn.execute(
+        "SELECT fy, last_number FROM invoice_counters WHERE last_number > 0 ORDER BY fy DESC")).fetchall()]
+    total = sum(n for _, n in years)
+    page_size = max(1, min(page_size, 200))
+    pages = max(1, -(-total // page_size))
+    page = min(max(1, page), pages)
+    start, end = (page - 1) * page_size, min(total, page * page_size) - 1
+    rows: list = []
+    offset = 0
+    for fy, count in years:
+        lo_i, hi_i = max(start, offset), min(end, offset + count - 1)
+        if lo_i <= hi_i:
+            # Position offset+k in the list is number count-k of this year.
+            hi_n, lo_n = count - (lo_i - offset), count - (hi_i - offset)
+            rows += await (await conn.execute(
+                """SELECT i.id, i.fy, i.number, i.kind, i.customer_id, i.period_month, i.currency, i.total,
+                          i.issued_at, i.request_key, i.close_run_id,
+                          c.external_ref, c.pii_cipher, k.dek,
+                          (SELECT count(*) FROM invoice_lines l WHERE l.invoice_id = i.id) AS lines
+                     FROM invoices i
+                     JOIN customers c ON c.id = i.customer_id
+                     LEFT JOIN customer_keys k ON k.customer_id = c.id
+                    WHERE i.fy = %s AND i.number BETWEEN %s AND %s
+                    ORDER BY i.number DESC""", (fy, lo_n, hi_n))).fetchall()
+        offset += count
+    out = []
+    for r in rows:
+        pii = cust_svc.decrypt(r["customer_id"], r["pii_cipher"], r["dek"])
+        source = "period close" if r["close_run_id"] else {"manual": "API", "seed": "imported"}.get(
+            r["request_key"].split(":", 1)[0], r["request_key"].split(":", 1)[0])
+        out.append({"id": r["id"], "fy": r["fy"], "number": r["number"], "kind": r["kind"],
+                    "customer_id": r["customer_id"], "customer_ref": r["external_ref"],
+                    "customer_name": (pii or {}).get("name"), "period_month": r["period_month"],
+                    "currency": r["currency"].strip(), "total": str(r["total"]), "issued_at": r["issued_at"],
+                    "source": source, "lines": r["lines"]})
+    return {"invoices": out, "total": total, "page": page, "pages": pages, "page_size": page_size,
+            "years": [{"fy": fy, "count": n} for fy, n in years]}

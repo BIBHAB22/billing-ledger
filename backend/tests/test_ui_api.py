@@ -124,3 +124,26 @@ async def test_customer_pages(client):
     assert [c["external_ref"] for c in p3["customers"]] == ["pg-06"]
     past = (await client.get("/v1/customers", params={"q": "pg-", "page_size": 3, "page": 99})).json()
     assert past["page"] == 3                                 # clamped to the last page
+
+
+async def test_invoice_pages_are_number_ranges_newest_first(client, owner, tenant):
+    c = await new_customer(client)
+    for i in range(7):
+        r = await client.post("/v1/invoices", json={"customer_id": c, "lines": [
+            {"description": "x", "quantity": "1", "unit_price": f"{i + 1}.00"}]}, headers={"Idempotency-Key": f"inv-page-{i:04d}"})
+        assert r.status_code == 201
+    p1 = (await client.get("/v1/invoices", params={"page_size": 3})).json()
+    p3 = (await client.get("/v1/invoices", params={"page_size": 3, "page": 3})).json()
+    assert (p1["total"], p1["pages"]) == (7, 3)
+    assert [i["number"] for i in p1["invoices"]] == [7, 6, 5] and [i["number"] for i in p3["invoices"]] == [1]
+    assert p1["invoices"][0]["total"] == "7.00" and p1["invoices"][0]["source"] == "API" and p1["invoices"][0]["lines"] == 1
+    # Two financial years: positions continue across the boundary, newest year first.
+    fy = p1["years"][0]["fy"]
+    owner.execute("INSERT INTO invoice_counters (tenant_id, fy, last_number) VALUES (%s, %s, 2)", (tenant, fy - 1))
+    inv = owner.execute("SELECT * FROM invoices WHERE tenant_id = %s AND number <= 2", (tenant,)).fetchall()
+    for row in inv:                                            # copies numbered 1..2 in the earlier year
+        owner.execute("""INSERT INTO invoices (id, tenant_id, customer_id, fy, number, kind, currency, total, request_key)
+                         VALUES (gen_random_uuid(), %s, %s, %s, %s, 'invoice', 'USD', %s, %s)""",
+                      (tenant, row["customer_id"], fy - 1, row["number"], row["total"], f"old:{row['number']}"))
+    both = (await client.get("/v1/invoices", params={"page_size": 4, "page": 2})).json()
+    assert both["total"] == 9 and [(i["fy"], i["number"]) for i in both["invoices"]] == [(fy, 3), (fy, 2), (fy, 1), (fy - 1, 2)]

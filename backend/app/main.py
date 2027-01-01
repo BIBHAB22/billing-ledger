@@ -198,6 +198,14 @@ async def get_spooled(ref: str, tenant: TenantDep):
     return {"reference": ref, "status": "pending", "accepted_at": rec["accepted_at"]}
 
 
+@app.get("/v1/invoices")
+async def list_invoices(tenant: TenantDep, page: int = 1, page_size: int = 50):
+    """Invoices, newest first, one page at a time (exact totals; see explorer.invoice_page)."""
+    from .services import explorer
+    async with db.tenant_tx(tenant.id) as conn:
+        return await explorer.invoice_page(conn, tenant.id, page, page_size)
+
+
 @app.get("/v1/invoices/{invoice_id}")
 async def get_invoice(invoice_id: UUID, tenant: TenantDep):
     async with db.tenant_tx(tenant.id) as conn:
