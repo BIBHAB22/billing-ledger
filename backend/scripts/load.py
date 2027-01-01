@@ -217,11 +217,33 @@ async def scenario_balance(client: httpx.AsyncClient, tenants: list[TenantInfo],
     for kind, s in sorted(by_kind.items()):
         print(f"  {kind:14s} {s.summary()}")
     print(f"  {'all':14s} {overall.summary()}  ({requests / elapsed:.0f} req/s)")
+    mismatches = await check_balances(client, t, rng, 50)
     report("Balance on a past date", f"p95 < 300 ms with {entries:,} entries",
            f"p95 {overall.pct(95):.0f} ms overall; " + ", ".join(
                f"{k} p95 {s.pct(95):.0f} ms" for k, s in sorted(by_kind.items())) +
-           f"; errors {overall.server_errors}",
-           overall.pct(95) < 300 and overall.server_errors == 0)
+           f"; errors {overall.server_errors}; {mismatches} of 50 answers differ from a plain SUM",
+           overall.pct(95) < 300 and overall.server_errors == 0 and mismatches == 0)
+
+
+async def check_balances(client: httpx.AsyncClient, t: TenantInfo, rng: random.Random, n: int) -> int:
+    """Fast is worthless if wrong: compare API answers with a plain SUM over the
+    entries, computed directly in the database."""
+    bad = 0
+    with psycopg.connect(settings.owner_db) as conn:
+        for _ in range(n):
+            kind, url, params = balance_request(t, rng)
+            body = (await client.get(url, params=params, headers=auth(t))).json()
+            got = body.get("receivable", body.get("balance"))
+            code, cust = ("AR", url.rsplit("/", 1)[1]) if kind == "customer AR" else (kind.split()[1], None)
+            expect = conn.execute(
+                """SELECT coalesce(sum(e.amount), 0) FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
+                    WHERE a.tenant_id = %s AND a.code = %s AND a.customer_id IS NOT DISTINCT FROM %s::uuid
+                      AND e.effective_date <= %s AND (%s::timestamptz IS NULL OR e.recorded_at <= %s::timestamptz)""",
+                (t.id, code, cust, params["on"], params.get("as_of"), params.get("as_of"))).fetchone()[0]
+            if str(expect) != got:
+                bad += 1
+                print(f"  MISMATCH {kind} {params}: api {got}, plain sum {expect}")
+    return bad
 
 
 def make_events(t: TenantInfo, rng: random.Random, n: int, prefix: str, counter: list[int]) -> list[dict]:
