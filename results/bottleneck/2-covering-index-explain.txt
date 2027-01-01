@@ -1,0 +1,31 @@
+--- step 1 only (covering index, no rollups): tenant-wide REVENUE, on 2026-03-15, as known at 2026-05-01
+                                                                                                                  QUERY PLAN                                                                                                                  
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Result (actual time=316.205..316.208 rows=1 loops=1)
+   Buffers: shared hit=9 read=7153
+   InitPlan 1
+     ->  Aggregate (actual time=0.002..0.003 rows=1 loops=1)
+           ->  Result (actual time=0.000..0.001 rows=0 loops=1)
+                 One-Time Filter: false
+   InitPlan 2
+     ->  Aggregate (actual time=0.642..0.643 rows=1 loops=1)
+           Buffers: shared hit=4 read=3
+           ->  Index Only Scan using ledger_entries_balance_v2 on ledger_entries (actual time=0.641..0.642 rows=0 loops=1)
+                 Index Cond: ((account_id = 13155) AND (effective_date >= '2026-03-01'::date) AND (effective_date <= '2026-03-15'::date) AND (recorded_at <= '2026-05-01 00:00:00+00'::timestamp with time zone))
+                 Filter: (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
+                 Heap Fetches: 0
+                 Buffers: shared hit=4 read=3
+   InitPlan 3
+     ->  Aggregate (actual time=315.555..315.555 rows=1 loops=1)
+           Buffers: shared hit=5 read=7150
+           ->  Index Only Scan using ledger_entries_balance_v2 on ledger_entries ledger_entries_1 (actual time=0.646..281.839 rows=871836 loops=1)
+                 Index Cond: ((account_id = 13155) AND (effective_date < '2026-03-01'::date) AND (recorded_at >= '0001-01-01 00:00:00+00'::timestamp with time zone) AND (recorded_at <= '2026-05-01 00:00:00+00'::timestamp with time zone))
+                 Filter: (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
+                 Heap Fetches: 0
+                 Buffers: shared hit=5 read=7150
+ Planning:
+   Buffers: shared hit=179
+ Planning Time: 0.674 ms
+ Execution Time: 316.331 ms
+(26 rows)
+

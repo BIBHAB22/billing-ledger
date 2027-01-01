@@ -140,6 +140,45 @@ def verify_payments(conn: psycopg.Connection) -> list[Finding]:
     return out
 
 
+def verify_rollups(conn: psycopg.Connection) -> list[Finding]:
+    """Sealed rollups equal a fresh aggregation of the entries they summarise,
+    and sealed months have no holes."""
+    out: list[Finding] = []
+    for r in conn.execute("""
+        SELECT tenant_id, count(*) AS n, min(recorded_month) AS lo, max(recorded_month) AS hi
+          FROM ledger_rollup_months GROUP BY tenant_id""").fetchall():
+        expect = (r["hi"].year - r["lo"].year) * 12 + r["hi"].month - r["lo"].month + 1
+        if r["n"] != expect:
+            out.append(Finding("rollups", str(r["tenant_id"]),
+                               f"sealed months {r['lo']}..{r['hi']} have holes ({r['n']} of {expect})"))
+    for r in conn.execute("""
+        WITH sealed AS (
+          SELECT tenant_id, (max(recorded_month) + interval '1 month') AT TIME ZONE 'UTC' AS upto
+            FROM ledger_rollup_months GROUP BY tenant_id),
+        actual AS (
+          SELECT a.tenant_id, a.id AS account_id,
+                 date_trunc('month', e.recorded_at AT TIME ZONE 'UTC')::date AS recorded_month,
+                 date_trunc('month', e.effective_date)::date AS effective_month,
+                 sum(e.amount) AS amount, count(*) AS entries
+            FROM sealed s JOIN accounts a ON a.tenant_id = s.tenant_id AND a.customer_id IS NULL
+            JOIN ledger_entries e ON e.account_id = a.id AND e.recorded_at < s.upto
+           GROUP BY 1, 2, 3, 4)
+        SELECT coalesce(x.tenant_id, r.tenant_id) AS tenant_id,
+               coalesce(x.account_id, r.account_id) AS account_id,
+               coalesce(x.recorded_month, r.recorded_month) AS recorded_month,
+               coalesce(x.effective_month, r.effective_month) AS effective_month,
+               x.amount AS actual, r.amount AS rolled_up
+          FROM actual x FULL JOIN ledger_rollups r
+            ON r.account_id = x.account_id AND r.recorded_month = x.recorded_month
+           AND r.effective_month = x.effective_month
+         WHERE x.amount IS DISTINCT FROM r.amount OR x.entries IS DISTINCT FROM r.entries
+         LIMIT 100""").fetchall():
+        out.append(Finding("rollups", str(r["tenant_id"]),
+                           f"account {r['account_id']} recorded {r['recorded_month']:%Y-%m} effective "
+                           f"{r['effective_month']:%Y-%m}: entries sum {r['actual']}, rollup {r['rolled_up']}"))
+    return out
+
+
 def run_all(url: str) -> dict[str, list[Finding]]:
     with psycopg.connect(url, row_factory=dict_row) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -147,4 +186,5 @@ def run_all(url: str) -> dict[str, list[Finding]]:
             "ledger chain and balance": verify_chain(conn),
             "invoices": verify_invoices(conn),
             "payments": verify_payments(conn),
+            "balance rollups match entries": verify_rollups(conn),
         }

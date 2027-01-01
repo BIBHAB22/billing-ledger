@@ -6,7 +6,7 @@ invoice, payment or adjustment it records. Lock order everywhere is
 invoice_counters -> ledger_heads, which rules out deadlocks between the two.
 """
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -87,15 +87,66 @@ def _json(d: dict) -> str:
     return json.dumps(d, sort_keys=True)
 
 
+async def find_account(conn: AsyncConnection, tenant_id, code: str, customer_id) -> int | None:
+    # Two exact predicates instead of "customer_id IS NOT DISTINCT FROM %s":
+    # that form cannot use the unique index and scanned every account row.
+    if customer_id is None:
+        row = await (await conn.execute(
+            "SELECT id FROM accounts WHERE tenant_id = %s AND code = %s AND customer_id IS NULL",
+            (tenant_id, code))).fetchone()
+    else:
+        row = await (await conn.execute(
+            "SELECT id FROM accounts WHERE tenant_id = %s AND code = %s AND customer_id = %s",
+            (tenant_id, code, customer_id))).fetchone()
+    return row["id"] if row else None
+
+
 async def balance(conn: AsyncConnection, tenant_id, code: str, customer_id, on_date: date,
                   as_of: datetime | None = None) -> Decimal:
     """Balance of an account on `on_date` (valid time) as the system knew it at
-    `as_of` (transaction time; None = now). Debit-positive."""
+    `as_of` (transaction time; None = now). Debit-positive.
+
+    Per-customer accounts hold a few hundred entries and are summed directly.
+    Tenant-wide accounts use sealed monthly rollups (services/rollups.py):
+
+      rollups recorded before B, effective before the month of on_date
+    + entries effective from the start of that month up to on_date
+    + entries effective before that month, recorded from B up to as_of
+
+    B is the end of the sealed months, never later than the start of as_of's
+    month. Each part covers a disjoint set of entries and together they cover
+    exactly "effective <= on_date and recorded <= as_of". With nothing sealed,
+    B is minus infinity and this is the plain sum.
+    """
+    acct = await find_account(conn, tenant_id, code, customer_id)
+    if acct is None:
+        return Decimal(0)
+    bm = None                                       # first month not covered by rollups
+    if customer_id is None:
+        sealed = (await (await conn.execute(
+            "SELECT max(recorded_month) AS m FROM ledger_rollup_months WHERE tenant_id = %s",
+            (tenant_id,))).fetchone())["m"]
+        if sealed is not None:
+            bm = _next_month(sealed)
+            if as_of is not None:
+                bm = min(bm, as_of.astimezone(timezone.utc).date().replace(day=1))
+    ms = on_date.replace(day=1)
+    bound = datetime.combine(bm, datetime.min.time(), timezone.utc) if bm else None
+    upto = as_of if as_of is not None else datetime.max.replace(tzinfo=timezone.utc)
     row = await (await conn.execute(
-        """SELECT coalesce(sum(e.amount), 0) AS bal
-             FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
-            WHERE a.tenant_id = %s AND a.code = %s AND a.customer_id IS NOT DISTINCT FROM %s
-              AND e.effective_date <= %s
-              AND (%s::timestamptz IS NULL OR e.recorded_at <= %s::timestamptz)""",
-        (tenant_id, code, customer_id, on_date, as_of, as_of))).fetchone()
+        """SELECT
+             coalesce((SELECT sum(amount) FROM ledger_rollups
+                        WHERE account_id = %(a)s AND recorded_month < %(bm)s AND effective_month < %(ms)s), 0)
+           + coalesce((SELECT sum(amount) FROM ledger_entries
+                        WHERE account_id = %(a)s AND effective_date >= %(ms)s AND effective_date <= %(on)s
+                          AND recorded_at <= %(upto)s), 0)
+           + coalesce((SELECT sum(amount) FROM ledger_entries
+                        WHERE account_id = %(a)s AND effective_date < %(ms)s
+                          AND recorded_at >= %(bound)s AND recorded_at <= %(upto)s), 0) AS bal""",
+        {"a": acct, "bm": bm, "ms": ms, "on": on_date, "upto": upto,
+         "bound": bound or datetime.min.replace(tzinfo=timezone.utc)})).fetchone()
     return row["bal"]
+
+
+def _next_month(d: date) -> date:
+    return date(d.year + d.month // 12, d.month % 12 + 1, 1)

@@ -188,6 +188,21 @@ async def get_balance(customer_id: UUID, tenant: TenantDep, on: date, as_of: dat
     return {"customer_id": customer_id, "on": on, "as_of": as_of, "receivable": str(bal)}
 
 
+ACCOUNT_CODES = {"AR", "REVENUE", "CASH", "CUSTOMER_CREDIT", "ADJUSTMENTS", "SUSPENSE"}
+
+
+@app.get("/v1/accounts/{code}/balance")
+async def get_account_balance(code: str, tenant: TenantDep, on: date, as_of: datetime | None = None,
+                              customer_id: UUID | None = None):
+    """Balance of one account on a date (valid time) as known at as_of (transaction
+    time). Tenant-wide accounts (REVENUE, CASH) need no customer_id."""
+    if code not in ACCOUNT_CODES:
+        raise HTTPException(404, f"unknown account {code}")
+    async with db.tenant_tx(tenant.id) as conn:
+        bal = await ledger.balance(conn, tenant.id, code, str(customer_id) if customer_id else None, on, as_of)
+    return {"account": code, "customer_id": customer_id, "on": on, "as_of": as_of, "balance": str(bal)}
+
+
 # --- Prices ----------------------------------------------------------------
 class TierModel(BaseModel):
     up_to: Decimal | None = Field(default=None, gt=0)

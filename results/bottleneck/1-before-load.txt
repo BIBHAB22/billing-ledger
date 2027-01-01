@@ -1,0 +1,15 @@
+load test against http://lb/api: 7 tenants, 9,957,278 ledger entries
+
+[balance] 3000 past-date balances for Northwind Analytics (2,734,639 transactions; 9,957,278 ledger entries in the database), concurrency 16
+  customer AR    n=2389 p50=60.6ms p95=93.1ms p99=104.1ms max=369.4ms codes={200: 2389}
+  tenant CASH    n=332 p50=802.2ms p95=1802.0ms p99=2687.2ms max=3300.5ms codes={200: 332}
+  tenant REVENUE n=279 p50=996.9ms p95=2088.1ms p99=3178.3ms max=4594.4ms codes={200: 279}
+  all            n=3000 p50=76.8ms p95=1373.7ms p99=2006.3ms max=4594.4ms codes={200: 3000}  (67 req/s)
+  => FAIL  Balance on a past date: p95 1374 ms overall; customer AR p95 93 ms, tenant CASH p95 1802 ms, tenant REVENUE p95 2088 ms; errors 0  (target: p95 < 300 ms with 9,957,278 entries)
+  => n/a   Recovery: measured by `make chaos`  (target: work resumes after any single process is killed)
+
+====================================================================================================
+RESULTS  2027-01-01 06:43Z  entries=9,957,278
+FAIL  Balance on a past date   p95 1374 ms overall; customer AR p95 93 ms, tenant CASH p95 1802 ms, tenant REVENUE p95 2088 ms; errors 0
+n/a   Recovery                 measured by `make chaos`
+{"results": [{"area": "Balance on a past date", "target": "p95 < 300 ms with 9,957,278 entries", "measured": "p95 1374 ms overall; customer AR p95 93 ms, tenant CASH p95 1802 ms, tenant REVENUE p95 2088 ms; errors 0", "passed": false}, {"area": "Recovery", "target": "work resumes after any single process is killed", "measured": "measured by `make chaos`", "passed": null}]}

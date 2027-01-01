@@ -1,0 +1,47 @@
+--- tenant-wide REVENUE, on 2026-03-15, as known at 2026-05-01 (application query)
+                                                                                QUERY PLAN                                                                                
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=256.256..256.258 rows=1 loops=1)
+   Buffers: shared hit=29315
+   ->  Result (actual time=0.088..218.738 rows=871836 loops=1)
+         One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid)
+         Buffers: shared hit=29315
+         ->  Nested Loop (actual time=0.085..180.500 rows=871836 loops=1)
+               Buffers: shared hit=29315
+               ->  Index Scan using accounts_tenant_id_code_customer_id_key on accounts a (actual time=0.040..0.044 rows=1 loops=1)
+                     Index Cond: ((tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid) AND (code = 'REVENUE'::text) AND (customer_id IS NULL))
+                     Buffers: shared hit=4
+               ->  Index Scan using ledger_entries_balance_idx on ledger_entries e (actual time=0.043..136.015 rows=871836 loops=1)
+                     Index Cond: ((account_id = a.id) AND (effective_date <= '2026-03-15'::date) AND (recorded_at <= '2026-05-01 00:00:00+00'::timestamp with time zone))
+                     Filter: (tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid)
+                     Buffers: shared hit=29311
+ Planning:
+   Buffers: shared hit=239
+ Planning Time: 0.654 ms
+ Execution Time: 256.308 ms
+(18 rows)
+
+--- one customer AR, on 2026-03-15 (application query)
+                                                                                               QUERY PLAN                                                                                               
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate (actual time=5.053..5.053 rows=1 loops=1)
+   Buffers: shared hit=1156
+   ->  Result (actual time=0.278..5.046 rows=27 loops=1)
+         One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid)
+         Buffers: shared hit=1156
+         ->  Nested Loop (actual time=0.273..5.039 rows=27 loops=1)
+               Buffers: shared hit=1156
+               ->  Seq Scan on accounts a (actual time=0.240..4.916 rows=1 loops=1)
+                     Filter: ((NOT (customer_id IS DISTINCT FROM '0000a90e-e682-4f25-b8c4-2971398ae5f3'::uuid)) AND (tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid) AND (code = 'AR'::text))
+                     Rows Removed by Filter: 119236
+                     Buffers: shared hit=1125
+               ->  Index Scan using ledger_entries_balance_idx on ledger_entries e (actual time=0.032..0.120 rows=27 loops=1)
+                     Index Cond: ((account_id = a.id) AND (effective_date <= '2026-03-15'::date))
+                     Filter: (tenant_id = '2a724422-8bcd-4cf8-af51-cfb52bdf0e94'::uuid)
+                     Buffers: shared hit=31
+ Planning:
+   Buffers: shared hit=18
+ Planning Time: 0.233 ms
+ Execution Time: 5.065 ms
+(19 rows)
+
