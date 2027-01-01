@@ -37,25 +37,66 @@ export function CustomersPage({ id, initialQuery, openCustomer, showInLedger }: 
   useEffect(() => { if (initialQuery) setQ(initialQuery); }, [initialQuery]);
   const [list, setList] = useState<Customer[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [matches, setMatches] = useState(0);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [pageSize, setPageSize] = useState(() => Number(localStorage.getItem("customersPageSize")) || 25);
+  const [pageInput, setPageInput] = useState("1");
+  // Typing waits 200 ms before searching; changing page fetches at once.
+  const [dq, setDq] = useState(q);
+  useEffect(() => { const t = setTimeout(() => setDq(q), 200); return () => clearTimeout(t); }, [q]);
+  // After crossing a page with the arrow keys, select the first or last row of the new page.
+  const selectAfterLoad = useRef<"first" | "last" | null>(null);
 
   useEffect(() => {
+    let live = true;
     setLoading(true);
-    const t = setTimeout(() => api<{ customers: Customer[]; total: number }>("/v1/customers", { params: { q, limit: 60 } })
-      .then((r) => { setList(r.customers); setTotal(r.total); }, () => undefined)
-      .finally(() => setLoading(false)), 200);
-    return () => clearTimeout(t);
-  }, [q, reload]);
+    api<{ customers: Customer[]; total: number; matches: number; page: number; pages: number }>(
+      "/v1/customers", { params: { q: dq, page, page_size: pageSize } })
+      .then((r) => {
+        if (!live) return;
+        setList(r.customers); setTotal(r.total); setMatches(r.matches); setPages(r.pages);
+        if (r.page !== page) setPage(r.page);          // the server clamps a page past the end
+        setPageInput(String(r.page));
+        const pick = selectAfterLoad.current;
+        selectAfterLoad.current = null;
+        if (pick && r.customers.length) openCustomer(r.customers[pick === "first" ? 0 : r.customers.length - 1].id);
+      }, () => undefined)
+      .finally(() => live && setLoading(false));
+    return () => { live = false; };
+  }, [dq, page, pageSize, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Up/Down in the search box walks the list.
+  const goPage = (n: number) => setPage(Math.min(Math.max(1, n), pages));
+
+  // Up/Down walk the list, crossing into the next or previous page;
+  // PageUp/PageDown flip pages.
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "PageDown" || e.key === "PageUp") {
+      e.preventDefault();
+      goPage(page + (e.key === "PageDown" ? 1 : -1));
+      return;
+    }
     if (!list.length || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     e.preventDefault();
     const i = list.findIndex((c) => c.id === id);
+    if (e.key === "ArrowDown" && i === list.length - 1 && page < pages) {
+      selectAfterLoad.current = "first";
+      goPage(page + 1);
+      return;
+    }
+    if (e.key === "ArrowUp" && i === 0 && page > 1) {
+      selectAfterLoad.current = "last";
+      goPage(page - 1);
+      return;
+    }
     const next = e.key === "ArrowDown" ? Math.min(list.length - 1, i + 1) : Math.max(0, i - 1);
     openCustomer(list[next].id);
   };
+
+  const first = matches ? (page - 1) * pageSize + 1 : 0;
+  const last = Math.min(matches, page * pageSize);
 
   return (
     <>
@@ -70,11 +111,11 @@ export function CustomersPage({ id, initialQuery, openCustomer, showInLedger }: 
         <aside className="card clist" aria-label="Customer list">
           <div className="search inset">
             <Icon name="search" size={16} />
-            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}
+            <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} onKeyDown={onKey}
                    placeholder="Reference (cust-0012…) or customer id" aria-label="Find a customer" />
           </div>
-          <p className="muted small hint-line">{loading ? "Searching…" : q ? `${list.length}${list.length === 60 ? "+" : ""} matching` :
-            "Names are encrypted, so search by reference. ↑ ↓ to move."}</p>
+          <p className="muted small hint-line">{loading ? "Loading…" : q ? `${matches.toLocaleString()} matching “${q}”` :
+            "Names are encrypted, so search by reference. ↑ ↓ to move, PgUp/PgDn for pages."}</p>
           <ul role="listbox" aria-label="Customers">
             {list.map((c) => (
               <li key={c.id}>
@@ -91,6 +132,32 @@ export function CustomersPage({ id, initialQuery, openCustomer, showInLedger }: 
             ))}
             {!loading && list.length === 0 && <li className="muted pad">No customer starts with “{q}”.</li>}
           </ul>
+          {matches > 0 && (
+            <nav className="pager" aria-label="Customer pages">
+              <div className="pager-nav">
+                <button className="iconbtn sm" onClick={() => goPage(1)} disabled={page <= 1} aria-label="First page">«</button>
+                <button className="iconbtn sm" onClick={() => goPage(page - 1)} disabled={page <= 1} aria-label="Previous page">‹</button>
+                <form onSubmit={(e) => { e.preventDefault(); goPage(parseInt(pageInput, 10) || 1); }} className="pager-jump">
+                  <input value={pageInput} onChange={(e) => setPageInput(e.target.value.replace(/\D/g, ""))}
+                         onBlur={() => setPageInput(String(page))} aria-label="Page number" inputMode="numeric" />
+                  <span className="muted">/ {pages.toLocaleString()}</span>
+                </form>
+                <button className="iconbtn sm" onClick={() => goPage(page + 1)} disabled={page >= pages} aria-label="Next page">›</button>
+                <button className="iconbtn sm" onClick={() => goPage(pages)} disabled={page >= pages} aria-label="Last page">»</button>
+              </div>
+              <div className="pager-meta muted small">
+                <span>{first.toLocaleString()}–{last.toLocaleString()} of {matches.toLocaleString()}</span>
+                <label>
+                  <select value={pageSize} aria-label="Customers per page" onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setPageSize(n); setPage(1); localStorage.setItem("customersPageSize", String(n));
+                  }}>
+                    {[25, 50, 100].map((n) => <option key={n} value={n}>{n} per page</option>)}
+                  </select>
+                </label>
+              </div>
+            </nav>
+          )}
         </aside>
         {id ? <CustomerProfile key={id} id={id} showInLedger={showInLedger} onErased={() => setReload((n) => n + 1)} />
             : (

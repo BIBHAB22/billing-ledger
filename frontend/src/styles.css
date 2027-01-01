@@ -383,3 +383,14 @@ button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   .clist ul { max-height: 260px; }
 }
 .ours { background: var(--card-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; }
+/* The list card fills the screen height; rows scroll, the pager stays at the bottom. */
+.clist { display: flex; flex-direction: column; height: calc(100vh - 200px); min-height: 420px; }
+.clist ul { flex: 1; min-height: 0; max-height: none; }
+.pager { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.pager-nav { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.iconbtn.sm { width: 30px; height: 30px; font-size: 16px; line-height: 1; background: var(--card-2); }
+.pager-jump { display: flex; align-items: center; gap: 6px; }
+.pager-jump { flex: 1; justify-content: center; white-space: nowrap; }
+.pager-jump input { width: 60px; text-align: center; padding: 4px; }
+.pager-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pager-meta select { padding: 3px 6px; font-size: 12px; }

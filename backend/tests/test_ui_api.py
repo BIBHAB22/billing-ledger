@@ -107,9 +107,20 @@ async def test_customer_list_names_search_and_erasure(client):
     cid = r.json()["id"]
     await client.post("/v1/customers", json={"external_ref": "zz-bob-002", "name": "Bob", "email": "b@x.test"})
     found = (await client.get("/v1/customers", params={"q": "zz-ada"})).json()
-    assert [c["name"] for c in found["customers"]] == ["Ada L"] and found["total"] >= 2
+    assert [c["name"] for c in found["customers"]] == ["Ada L"] and found["total"] >= 2 and found["matches"] == 1
     assert (await client.get("/v1/customers", params={"q": cid})).json()["customers"][0]["external_ref"] == "zz-ada-001"
     assert (await client.get("/v1/customers", params={"q": "zz_"})).json()["customers"] == []   # _ is literal
     await client.delete(f"/v1/customers/{cid}/personal-data")
     gone = (await client.get("/v1/customers", params={"q": "zz-ada"})).json()["customers"][0]
     assert gone["erased"] and gone["name"] is None and gone["email"] is None
+
+
+async def test_customer_pages(client):
+    for i in range(7):
+        await client.post("/v1/customers", json={"external_ref": f"pg-{i:02d}", "name": f"P {i}"})
+    p1 = (await client.get("/v1/customers", params={"q": "pg-", "page_size": 3})).json()
+    p3 = (await client.get("/v1/customers", params={"q": "pg-", "page_size": 3, "page": 3})).json()
+    assert (p1["matches"], p1["pages"], [c["external_ref"] for c in p1["customers"]]) == (7, 3, ["pg-00", "pg-01", "pg-02"])
+    assert [c["external_ref"] for c in p3["customers"]] == ["pg-06"]
+    past = (await client.get("/v1/customers", params={"q": "pg-", "page_size": 3, "page": 99})).json()
+    assert past["page"] == 3                                 # clamped to the last page
