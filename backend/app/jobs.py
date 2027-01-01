@@ -35,6 +35,15 @@ async def close_job(job: dict) -> None:
     async def heartbeat(_: int) -> None:
         await extend_lease(job)
     await close.run(UUID(str(job["tenant_id"])), UUID(job["payload"]["run_id"]), after_customer=heartbeat)
+    await seal_rollups(job)
+
+
+@handler("ledger.seal")
+async def seal_rollups(job: dict) -> None:
+    """Seal finished months of balance rollups. Runs after every close (the
+    natural monthly moment) and can be enqueued on its own. Idempotent."""
+    from .services import rollups
+    await rollups.seal(UUID(str(job["tenant_id"])))
 
 
 @handler("payment.submit")

@@ -23,6 +23,7 @@ append-only triggers stay on, and `make verify` checks the result like any
 other data. Entries are streamed in recorded_at order, so memory stays flat.
 """
 import argparse
+import asyncio
 import hashlib
 import heapq
 import json
@@ -291,6 +292,18 @@ class TenantSeeder:
         return n
 
 
+async def seal_all(tenant_ids) -> int:
+    """Seal balance rollups for every tenant with a ledger (idempotent), once
+    its backfilled history is complete."""
+    from app import db
+    from app.services import rollups
+    await db.open_pools()
+    try:
+        return sum([len(await rollups.seal(t)) for t in tenant_ids])
+    finally:
+        await db.close_pools()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seed", type=int, default=42)
@@ -323,8 +336,13 @@ def main() -> int:
             s.write_history()
             print(f"  {name} ({s.tenant_id}): {customers:,} customers, {s.seq:,} transactions, "
                   f"{s.entries:,} entries, {events:,} open-month events in {time.monotonic() - t0:.0f}s")
-        print("analyzing ...")
-        conn.execute("ANALYZE")
+        t0 = time.monotonic()
+        sealed = asyncio.run(seal_all([r[0] for r in conn.execute("SELECT tenant_id FROM ledger_heads")]))
+        print(f"sealed {sealed} months of balance rollups in {time.monotonic() - t0:.0f}s")
+        # VACUUM, not just ANALYZE: it sets the visibility map, without which an
+        # index-only scan still visits the table for every row.
+        print("vacuum + analyze ...")
+        conn.execute("VACUUM (ANALYZE)")
     print(f"done in {time.monotonic() - t_all:.0f}s")
     return 0
 

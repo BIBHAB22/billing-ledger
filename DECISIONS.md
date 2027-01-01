@@ -80,6 +80,20 @@ and read-only except for the job table.
   because the invoice request key is `close:<run>:<customer>`.
 - **Job leases are 15 s** and renewed after each customer, so a crashed worker's
   close resumes on another worker within about 15 s.
+- **Balances of tenant-wide accounts come from sealed monthly rollups.**
+  REVENUE and CASH collect every invoice and receipt a tenant ever had; at
+  10M entries one past-date balance summed ~0.9M rows. Rollups sum entries per
+  (account, month recorded, month effective), so a balance reads a few dozen
+  rollup rows plus at most about one month of entries, for any date and any
+  "as known at" time. A recorded month is sealed only after a barrier on the
+  tenant's ledger head lock, so no entry can still arrive in it. Rollups are
+  append-only and `make verify` recomputes them from the entries. Per-customer
+  accounts hold a few hundred entries and are summed directly. Measured
+  effect in RESULTS.md.
+- **Seed data is written with COPY as the database owner**, through the same
+  canonical form and hash chain as the application, and checked by
+  `make verify` like any other data. Going through the API would take hours
+  for 10M entries; COPY takes about four minutes.
 
 ## Approaches considered and rejected
 - **A Postgres `SEQUENCE` for invoice numbers.** Fast, but sequences are not
@@ -102,3 +116,13 @@ and read-only except for the job table.
 - **One global hash chain for the whole ledger.** Simplest to verify, but every
   posting from every tenant would serialise on one row lock. Rejected for one
   chain per tenant, which also lets one tenant's ledger be verified alone.
+- **A covering index alone for past-date balances.** Tried first: adding
+  `tenant_id` to the index turned the plan into an index-only scan with 0 heap
+  fetches and 4x fewer pages read, but latency did not move (257 ms for one
+  REVENUE balance): the time goes into summing ~0.9M rows, not into reading
+  them. Kept for per-customer balances, where it helps; not enough on its own.
+- **A running balance per account, updated on every posting.** Constant-time
+  reads, but every invoice of a tenant would update the same REVENUE row
+  (another serialisation point next to the hash chain head), and it only
+  answers "now", not "on a past date as known at a past time". Rejected for
+  sealed rollups, which never change once written.
