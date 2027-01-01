@@ -107,6 +107,12 @@ export function setDisplayCurrency(currency: string): void {
 }
 export const numberLocale = () => (displayCurrency === "INR" ? "en-IN" : undefined);
 
+// Whole units with the currency symbol, for compact tiles: "₹13,15,38,069".
+export const moneyWhole = (s: string | number) =>
+  displayCurrency
+    ? new Intl.NumberFormat(numberLocale(), { style: "currency", currency: displayCurrency, maximumFractionDigits: 0 }).format(Number(s))
+    : Math.round(Number(s)).toLocaleString();
+
 export const money = (s: string | number) =>
   Number(s).toLocaleString(numberLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 

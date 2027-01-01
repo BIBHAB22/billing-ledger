@@ -1,7 +1,7 @@
 // Overview: every figure comes from the ledger (GET /v1/dashboard and the
 // newest transactions). Nothing here is decorative data.
 import { useEffect, useState } from "react";
-import { api, money, whenShort, type CloseRun, type LedgerSummary, type Txn, type TxnPage } from "./api";
+import { api, money, moneyWhole, whenShort, type CloseRun, type LedgerSummary, type Txn, type TxnPage } from "./api";
 import { AreaChart, Sparkline } from "./Charts";
 import { Icon } from "./Icon";
 
@@ -60,16 +60,16 @@ export function Dashboard({ tenantName, go }: { tenantName: string; go: (hash: s
       </header>
 
       <section className="kpis" aria-label="Key figures">
-        <Kpi icon="payments" tone="violet" label={`Cash received · ${cur}`} value={money(d.balances.cash)}
+        <Kpi icon="payments" tone="violet" label="Cash received" value={moneyWhole(d.balances.cash)} exact={money(d.balances.cash)}
              series={cut(cash)} change={delta(cash[lastFull], cash[lastFull - 1])}
              note={`${MONTH_LONG.format(new Date(d.months[lastFull]))}: ${money(cash[lastFull])}`} />
-        <Kpi icon="invoice" tone="teal" label={`Revenue billed · ${cur}`} value={money(d.balances.revenue)}
+        <Kpi icon="invoice" tone="teal" label="Revenue billed" value={moneyWhole(d.balances.revenue)} exact={money(d.balances.revenue)}
              series={cut(rev)} change={delta(rev[lastFull], rev[lastFull - 1])}
              note={`${MONTH_LONG.format(new Date(d.months[lastFull]))}: ${money(rev[lastFull])}`} />
         <Kpi icon="ledger" tone="blue" label="Invoices posted" value={inv[lastFull].toLocaleString()}
              series={cut(inv)} change={delta(inv[lastFull], inv[lastFull - 1])}
              note={`in ${MONTH_LONG.format(new Date(d.months[lastFull]))}`} />
-        <Kpi icon="clock" tone="amber" label={`Receivable · ${cur}`} value={money(d.balances.receivable)}
+        <Kpi icon="clock" tone="amber" label="Receivable" value={moneyWhole(d.balances.receivable)} exact={money(d.balances.receivable)}
              series={cut(rev.map((r, i) => r - cash[i]))} change={null}
              note={`${(collected * 100).toFixed(1)}% of everything billed is collected`} />
       </section>
@@ -146,8 +146,8 @@ export function Dashboard({ tenantName, go }: { tenantName: string; go: (hash: s
   );
 }
 
-function Kpi({ icon, tone, label, value, series, change, note }: {
-  icon: string; tone: string; label: string; value: string; series: number[]; change: number | null; note: string;
+function Kpi({ icon, tone, label, value, exact, series, change, note }: {
+  icon: string; tone: string; label: string; value: string; exact?: string; series: number[]; change: number | null; note: string;
 }) {
   return (
     <article className={`kpi t-${tone}`}>
@@ -156,7 +156,7 @@ function Kpi({ icon, tone, label, value, series, change, note }: {
         <Sparkline values={series} label={`${label}, last ${series.length} months`} />
       </div>
       <div className="klabel">{label}</div>
-      <div className="kvalue num">{value}</div>
+      <div className="kvalue num" title={exact}>{value}</div>
       <div className="knote">
         {change !== null && Number.isFinite(change) && (
           <span className={change >= 0 ? "up" : "down"}>
