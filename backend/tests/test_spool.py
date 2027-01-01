@@ -62,7 +62,8 @@ async def test_spooled_while_down_issued_once_when_back(api, tenant, owner, spoo
     status = (await api.get(f"/v1/spool/{ref}")).json()
     assert status["status"] == "issued" and status["number"].endswith("000001")
     assert list(spool_path.glob("sp_*.json")) == []
-    # The client retries online now: same invoice, no second one.
+    # The client retries online once the database is back: same invoice, no second one.
+    db._down_until = 0.0                                      # i.e. more than 2 s later
     online = await api.post("/v1/invoices", json=invoice(c), headers={"Idempotency-Key": "order-0001"})
     assert online.status_code == 201 and online.json()["replayed"] and online.json()["id"] == status["invoice_id"]
     assert await spool.drain() == 0
@@ -119,3 +120,17 @@ async def test_known_api_key_works_while_database_is_down(api, tenant, monkeypat
         unknown = await api.post("/v1/invoices", json=invoice("00000000-0000-4000-8000-000000000000"),
                                  headers={"Idempotency-Key": "order-zzzz", "Authorization": "Bearer never-seen"})
         assert unknown.status_code == 503                     # an unknown key is not let in
+
+
+async def test_key_seen_by_another_api_process_works_while_down(api, tenant, monkeypatch):
+    """Three API processes: the one handling this request may never have seen
+    the key. The shared disk cache lets it in anyway; memory cache cleared to
+    stand in for the other process."""
+    await customer(api)                                       # looked up once, written to disk
+    tenancy._cache.clear()
+    with monkeypatch.context() as m:
+        m.setattr(tenancy, "system_tx", database_down)
+        m.setattr(db, "tenant_tx", database_down)
+        r = await api.post("/v1/invoices", json=invoice("00000000-0000-4000-8000-000000000000"),
+                           headers={"Idempotency-Key": "order-disk"})
+        assert r.status_code == 202, r.text

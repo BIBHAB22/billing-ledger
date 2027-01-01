@@ -17,6 +17,22 @@ from .config import settings
 
 _pools: dict[str, AsyncConnectionPool] = {}
 
+# After a failure, assume the database is still down for a moment instead of
+# making every request wait for a connection that will not come: the invoice
+# path spools at once and auth uses its cache.
+_down_until = 0.0
+
+
+def mark_down(seconds: float = 2.0) -> None:
+    global _down_until
+    import time
+    _down_until = time.monotonic() + seconds
+
+
+def probably_down() -> bool:
+    import time
+    return time.monotonic() < _down_until
+
 
 async def _configure(conn: AsyncConnection) -> None:
     conn.row_factory = dict_row

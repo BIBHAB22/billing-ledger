@@ -50,3 +50,12 @@ async def tenant(pools, owner):
     tid = uuid.uuid4()
     owner.execute("INSERT INTO tenants (id, name) VALUES (%s, %s)", (tid, f"t-{tid.hex[:6]}"))
     return tid
+
+
+@pytest.fixture(autouse=True)
+def database_considered_up():
+    """A test that simulates an outage must not make the next test spool."""
+    from app import db
+    db._down_until = 0.0
+    yield
+    db._down_until = 0.0

@@ -145,18 +145,21 @@ async def create_invoice(body: ManualInvoiceIn, tenant: TenantDep,
     lines = [invoicing.LineIn(l.description, l.quantity, l.unit_price) for l in body.lines]
     key = f"manual:{idempotency_key}"
     try:
-        async with db.tenant_tx(tenant.id, timeout=3) as conn:
+        if db.probably_down():
+            raise psycopg.OperationalError("database failed moments ago; not waiting for it")
+        async with db.tenant_tx(tenant.id, timeout=2) as conn:
             if not await (await conn.execute("SELECT 1 FROM customers WHERE id = %s", (body.customer_id,))).fetchone():
                 raise HTTPException(404, "customer not found")
         try:
-            async with db.tenant_tx(tenant.id, timeout=3) as conn:
+            async with db.tenant_tx(tenant.id, timeout=2) as conn:
                 issued = await invoicing.issue(conn, tenant.id, customer_id=body.customer_id, lines=lines,
                                                request_key=key, currency=tenant.currency,
                                                fy_start_month=tenant.fy_start_month)
         except invoicing.DuplicateRequest:
-            async with db.tenant_tx(tenant.id, timeout=3) as conn:
+            async with db.tenant_tx(tenant.id, timeout=2) as conn:
                 issued = await invoicing.lookup(conn, tenant.id, key)
     except (psycopg.OperationalError, PoolTimeout) as e:
+        db.mark_down()
         # Database unreachable: accept the invoice into the durable spool. It is
         # numbered when the database is back (services/spool.py). If the commit
         # itself was lost, the drain finds the invoice by its request key.
