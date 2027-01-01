@@ -9,3 +9,5 @@ dist/
 results/raw/
 spool/
 *.tsbuildinfo
+backend/anchors/
+backend/provider-dev.sqlite3
