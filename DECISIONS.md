@@ -111,6 +111,14 @@ and read-only except for the job table.
   removing the newest transactions and rewinding the head, or rewriting a
   tail with valid hashes, is invisible from inside the database. Entries
   newer than the last anchor are not covered; the file is on the same host.
+- **Currency: Indian rupees (INR) by default.** The brief names no currency.
+  Each tenant has its own currency, fixed once it has issued invoices (they
+  are append-only and record their currency); new tenants default to INR and
+  the seed data bills in INR. The UI shows INR amounts with Indian grouping
+  (₹1,45,03,40,711.18). Amounts are exact decimals in the tenant's currency;
+  there is no conversion between currencies.
+- **Financial year starts in April by default** (India's), configurable per
+  tenant; the seed gives some tenants January and July to exercise the logic.
 - **`make chaos` crashes processes, it does not stop them.** The SIGKILL is
   sent from the Docker host's process namespace, so Docker records a crash and
   its restart policy restarts the process, as it would in production. The

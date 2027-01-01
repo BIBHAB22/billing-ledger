@@ -172,10 +172,10 @@ async def test_reconciliation_explains_every_difference(client, pclient, prov, t
     queued = (await pay(client, (await make_invoice(client))[0])).json()        # not sent yet
 
     retried = (await pay(client, (await make_invoice(client))[0])).json()
-    await pclient.charge(str(tenant), retried["id"], "", "100.00", "USD")       # a duplicate call reached it
+    await pclient.charge(str(tenant), retried["id"], "", "100.00", "INR")       # a duplicate call reached it
     await submit(tenant, retried["id"], pclient)
 
-    await pclient.charge(str(tenant), "stray-key-" + uuid4().hex, "", "5.00", "USD")   # key we never issued
+    await pclient.charge(str(tenant), "stray-key-" + uuid4().hex, "", "5.00", "INR")   # key we never issued
 
     rec = await reconcile(tenant, pclient)
     by_payment = {d["payment_id"]: d["category"] for d in rec["differences"]}
@@ -190,3 +190,14 @@ async def test_reconciliation_explains_every_difference(client, pclient, prov, t
     await submit(tenant, in_flight["id"], pclient)                              # the job catches up
     rec = await reconcile(tenant, pclient)
     assert rec["summary"].get("awaiting_provider_answer") is None
+
+
+async def test_reconciliation_says_so_when_the_provider_is_down(client):
+    from app.services.provider_client import ProviderClient, set_client
+    set_client(ProviderClient("http://127.0.0.1:9", 1))        # nothing listens on port 9
+    try:
+        r = await client.get("/v1/reconciliation")
+        assert r.status_code == 503 and r.json()["error"] == "provider_unavailable"
+        assert r.json()["ours"] == {}                          # our side still reported (no payments here)
+    finally:
+        set_client(None)

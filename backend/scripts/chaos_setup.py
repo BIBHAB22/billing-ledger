@@ -30,7 +30,7 @@ def main() -> int:
     open_month = prev_month(month_start(now.date()))
     rng = Rng(f"chaos:{args.seed}:{time.time_ns()}")
     with psycopg.connect(settings.owner_db, autocommit=True) as conn:
-        s = TenantSeeder(conn, rng, f"Chaos run {now:%Y-%m-%d %H:%M:%S} seed {args.seed}", "USD", 4,
+        s = TenantSeeder(conn, rng, f"Chaos run {now:%Y-%m-%d %H:%M:%S} seed {args.seed}", "INR", 4,
                          args.customers, open_month, now)
         s.open_customers = args.customers              # every customer has usage: a longer close
         with conn.transaction():

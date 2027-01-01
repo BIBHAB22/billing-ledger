@@ -10,6 +10,7 @@ from uuid import UUID
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
@@ -197,6 +198,14 @@ async def get_spooled(ref: str, tenant: TenantDep):
     return {"reference": ref, "status": "pending", "accepted_at": rec["accepted_at"]}
 
 
+@app.get("/v1/invoices")
+async def list_invoices(tenant: TenantDep, page: int = 1, page_size: int = 50):
+    """Invoices, newest first, one page at a time (exact totals; see explorer.invoice_page)."""
+    from .services import explorer
+    async with db.tenant_tx(tenant.id) as conn:
+        return await explorer.invoice_page(conn, tenant.id, page, page_size)
+
+
 @app.get("/v1/invoices/{invoice_id}")
 async def get_invoice(invoice_id: UUID, tenant: TenantDep):
     async with db.tenant_tx(tenant.id) as conn:
@@ -372,6 +381,201 @@ async def provider_webhook(request: Request):
 
 @app.get("/v1/reconciliation")
 async def get_reconciliation(tenant: TenantDep):
+    import httpx
+
     from .services import reconcile
-    from .services.provider_client import get_client
-    return await reconcile.reconcile(tenant.id, get_client())
+    from .services.provider_client import ProviderError, get_client
+    try:
+        return await reconcile.reconcile(tenant.id, get_client())
+    except (ProviderError, httpx.HTTPError) as e:
+        # Reconciling needs the provider's side; without it there is nothing to
+        # compare. Our own side is still worth showing.
+        async with db.tenant_tx(tenant.id) as conn:
+            ours = {r["status"]: r["n"] for r in await (await conn.execute(
+                "SELECT status, count(*) AS n FROM payments GROUP BY status")).fetchall()}
+        return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={
+            "error": "provider_unavailable", "ours": ours,
+            "detail": f"The payment provider cannot be reached, so there is nothing to reconcile against: {e}"})
+
+
+# --- UI: ledger explorer ---------------------------------------------------
+@app.get("/v1/tenant")
+async def get_tenant(tenant: TenantDep):
+    async with db.tenant_tx(tenant.id) as conn:
+        row = await (await conn.execute("SELECT id, name, currency, fy_start_month FROM tenants")).fetchone()
+    return row
+
+
+
+@app.get("/v1/dashboard")
+async def get_dashboard(tenant: TenantDep, months: int = 12):
+    from .services import explorer
+    async with db.tenant_tx(tenant.id) as conn:
+        return await explorer.dashboard(conn, tenant.id, max(1, min(months, 36)))
+
+
+@app.get("/v1/ledger/summary")
+async def ledger_summary(tenant: TenantDep, as_of: datetime | None = None):
+    """Size of the ledger, and how much of it was known at `as_of` (time view)."""
+    from .services import explorer
+    async with db.tenant_tx(tenant.id) as conn:
+        return await explorer.summary(conn, tenant.id, as_of)
+
+
+@app.get("/v1/ledger/transactions")
+async def ledger_transactions(tenant: TenantDep, from_seq: int = 1, limit: int = 100, upto_seq: int | None = None,
+                              kind: str | None = None, account: str | None = None, customer_id: UUID | None = None,
+                              eff_from: date | None = None, eff_to: date | None = None):
+    """Unfiltered: transactions from_seq..from_seq+limit-1 (row i is seq i).
+    Filtered: the next matches at or after from_seq; continue from next_seq.
+    upto_seq caps the view, e.g. at what was known at a past moment."""
+    from .services import explorer
+    async with db.tenant_tx(tenant.id) as conn:
+        top = await explorer.head(conn, tenant.id)
+        return await explorer.transactions(
+            conn, tenant.id, from_seq=from_seq, limit=limit, upto_seq=min(upto_seq or top, top), kind=kind,
+            account=account, customer_id=str(customer_id) if customer_id else None, eff_from=eff_from, eff_to=eff_to)
+
+
+# --- UI: customers and notes (conflicting edits) ---------------------------
+@app.get("/v1/customers")
+async def list_customers(tenant: TenantDep, q: str = "", page: int = 1, page_size: int = 25):
+    """Customers by external reference (prefix search), or one by id, one page
+    at a time, with the total so the UI can say "page 3 of 2,491". Names are
+    decrypted only for the page returned; they cannot be searched, because
+    they are only stored encrypted."""
+    q = q.strip()
+    page_size = max(1, min(page_size, 100))
+    page = max(1, page)
+    try:
+        by_id = UUID(q)
+    except ValueError:
+        by_id = None
+    if by_id:
+        where, args = "c.id = %s", (by_id,)
+    else:
+        where, args = "c.external_ref LIKE %s", (q.replace("%", r"\%").replace("_", r"\_") + "%",)
+    async with db.tenant_tx(tenant.id) as conn:
+        total = (await (await conn.execute(f"SELECT count(*) AS n FROM customers c WHERE {where}", args)).fetchone())["n"]
+        pages = max(1, -(-total // page_size))
+        page = min(page, pages)
+        rows = await (await conn.execute(
+            f"""SELECT c.id, c.external_ref, c.erased_at, c.pii_cipher, k.dek
+                  FROM customers c LEFT JOIN customer_keys k ON k.customer_id = c.id
+                 WHERE {where} ORDER BY c.external_ref LIMIT %s OFFSET %s""",
+            (*args, page_size, (page - 1) * page_size))).fetchall()
+        everyone = total if not q else (await (await conn.execute("SELECT count(*) AS n FROM customers")).fetchone())["n"]
+    out = []
+    for r in rows:
+        pii = customers.decrypt(r["id"], r["pii_cipher"], r["dek"])
+        out.append({"id": r["id"], "external_ref": r["external_ref"], "erased": r["erased_at"] is not None,
+                    "name": (pii or {}).get("name"), "email": (pii or {}).get("email")})
+    return {"customers": out, "total": everyone, "matches": total, "page": page, "pages": pages,
+            "page_size": page_size}
+
+
+@app.get("/v1/customers/{customer_id}")
+async def get_customer(customer_id: UUID, tenant: TenantDep):
+    async with db.tenant_tx(tenant.id) as conn:
+        row = await (await conn.execute(
+            "SELECT id, external_ref, erased_at, created_at FROM customers WHERE id = %s", (customer_id,))).fetchone()
+        if not row:
+            raise HTTPException(404)
+        pii = await customers.read_pii(conn, customer_id)
+    return {**row, "personal_data": pii}
+
+
+class NoteIn(BaseModel):
+    body: str = Field(max_length=20000)
+    updated_by: str = Field(min_length=1, max_length=100)
+
+
+async def _note(conn, customer_id: UUID) -> dict:
+    row = await (await conn.execute(
+        "SELECT body, version, updated_by, updated_at FROM customer_notes WHERE customer_id = %s",
+        (customer_id,))).fetchone()
+    return row or {"body": "", "version": 0, "updated_by": "", "updated_at": None}
+
+
+@app.get("/v1/customers/{customer_id}/notes")
+async def get_notes(customer_id: UUID, tenant: TenantDep):
+    async with db.tenant_tx(tenant.id) as conn:
+        return await _note(conn, customer_id)
+
+
+@app.put("/v1/customers/{customer_id}/notes")
+async def put_notes(customer_id: UUID, body: NoteIn, tenant: TenantDep,
+                    if_match: Annotated[int, Header(alias="If-Match")]):
+    """Optimistic concurrency: save only if the note is still at the version the
+    editor started from. Otherwise 409 with what is there now, so the editor
+    can show both and nobody's text is silently overwritten."""
+    async with db.tenant_tx(tenant.id) as conn:
+        if not await (await conn.execute("SELECT 1 FROM customers WHERE id = %s", (customer_id,))).fetchone():
+            raise HTTPException(404, "customer not found")
+        if if_match == 0:
+            row = await (await conn.execute(
+                """INSERT INTO customer_notes (customer_id, tenant_id, body, version, updated_by, updated_at)
+                   VALUES (%s, %s, %s, 1, %s, now()) ON CONFLICT (customer_id) DO NOTHING
+                   RETURNING body, version, updated_by, updated_at""",
+                (customer_id, tenant.id, body.body, body.updated_by))).fetchone()
+        else:
+            row = await (await conn.execute(
+                """UPDATE customer_notes SET body = %s, version = version + 1, updated_by = %s, updated_at = now()
+                    WHERE customer_id = %s AND version = %s RETURNING body, version, updated_by, updated_at""",
+                (body.body, body.updated_by, customer_id, if_match))).fetchone()
+        if row is None:
+            current = await _note(conn, customer_id)
+            return JSONResponse(status_code=409, content={
+                "error": "edit_conflict", "detail": f"the note changed since version {if_match}",
+                "current": jsonable_encoder(current)})
+    return row
+
+
+# --- UI: period closes and live progress -----------------------------------
+@app.get("/v1/close-runs")
+async def list_close_runs(tenant: TenantDep, limit: int = 20):
+    async with db.tenant_tx(tenant.id) as conn:
+        runs = await (await conn.execute(
+            "SELECT * FROM close_runs ORDER BY started_at DESC LIMIT %s", (min(limit, 100),))).fetchall()
+        periods = await (await conn.execute(
+            "SELECT month, status FROM periods ORDER BY month DESC LIMIT 3")).fetchall()
+    return {"runs": [_run_view(r) for r in runs], "recent_periods": periods}
+
+
+@app.get("/events/close-runs/{run_id}")
+async def close_run_events(run_id: UUID, tenant: TenantDep, request: Request):
+    """Server-sent events with the close's progress. Every event carries the
+    whole state (read from the database), so a client that reconnects, or
+    reloads the page, just carries on from the next event; nothing is lost."""
+    import json as _json
+
+    from fastapi.responses import StreamingResponse
+    from fastapi.encoders import jsonable_encoder as enc
+
+    async def stream():
+        last, idle = None, 0.0
+        yield "retry: 1000\n\n"
+        while not await request.is_disconnected():
+            try:
+                async with db.tenant_tx(tenant.id, timeout=2) as conn:
+                    run = await (await conn.execute("SELECT * FROM close_runs WHERE id = %s", (run_id,))).fetchone()
+            except (psycopg.OperationalError, PoolTimeout):
+                yield "event: degraded\ndata: {\"detail\": \"database unavailable, retrying\"}\n\n"
+                await asyncio.sleep(1)
+                continue
+            if run is None:
+                yield "event: error\ndata: {\"detail\": \"unknown close run\"}\n\n"
+                return
+            view = enc(_run_view(run))
+            if view != last:
+                yield f"event: progress\ndata: {_json.dumps(view)}\n\n"
+                last, idle = view, 0.0
+                if run["status"] in ("done", "failed"):
+                    return
+            elif (idle := idle + 0.5) >= 15:
+                yield ": keep-alive\n\n"              # proxies drop silent connections
+                idle = 0.0
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

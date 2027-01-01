@@ -36,8 +36,11 @@ async def reconcile(tenant_id: UUID, client: ProviderClient) -> dict:
     charges = {c["idempotency_key"]: c for c in await client.list(str(tenant_id))}
     async with tenant_tx(tenant_id, isolation="REPEATABLE READ") as conn:
         payments = await (await conn.execute("SELECT * FROM payments ORDER BY created_at")).fetchall()
+        # Look postings up by their idempotency key (unique index), not by kind:
+        # a scan by kind read every transaction of the tenant (2.7M at 10M entries).
         posted = Counter(r["ref_id"] for r in await (await conn.execute(
-            "SELECT ref_id FROM ledger_transactions WHERE kind = 'payment'")).fetchall())
+            "SELECT ref_id FROM ledger_transactions WHERE tenant_id = %s AND idempotency_key = ANY(%s)",
+            (tenant_id, [f"payment:{p['id']}" for p in payments]))).fetchall())
 
     items = []
 
