@@ -118,6 +118,39 @@ async def test_crash_mid_close_resumes_without_duplicates(w):
     w.clean()
 
 
+async def test_resumed_close_starts_where_it_stopped(w, monkeypatch):
+    """A crash at customer N must not cost N customers of work again."""
+    w.price()
+    for i in range(6):
+        w.usage(w.customer(), str(i + 1), at(date(2026, 1, 5)))
+
+    class Crash(Exception):
+        pass
+
+    async def crash_after_four(i):
+        if i == 4:
+            raise Crash()
+
+    run = await w.start(JAN)
+    with pytest.raises(Crash):
+        await close.run(w.t, run["id"], after_customer=crash_after_four)
+
+    planned = []
+    real_plan = close.plan_customer
+
+    async def counting_plan(conn, ctx, customer_id):
+        planned.append(customer_id)
+        return await real_plan(conn, ctx, customer_id)
+    monkeypatch.setattr(close, "plan_customer", counting_plan)
+    done = await close.run(w.t, run["id"])
+    assert len(planned) == 2                              # customers 5 and 6 only
+    monkeypatch.setattr(close, "plan_customer", real_plan)
+    assert done["status"] == "done"
+    assert [i["number"] for i in w.invoices()] == list(range(1, 7))
+    assert await close.recalculate(w.t, run["id"]) == (True, "identical")
+    w.clean()
+
+
 async def test_two_workers_on_one_close(w):
     w.price()
     for i in range(8):

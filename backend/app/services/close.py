@@ -287,8 +287,17 @@ async def run(tenant_id: UUID, run_id: UUID, after_customer: Hook | None = None)
         await conn.execute("UPDATE close_runs SET customers_total = %s, heartbeat_at = now() WHERE id = %s",
                            (len(customers), run_id))
 
-    digests = []
+    # Resume where the last attempt stopped: customers 1..customers_done are
+    # committed together with their digest row. (A run with progress but no
+    # rows predates close_run_items, or invoiced nobody so far: re-walk it.)
+    async with tenant_tx(tenant_id) as conn:
+        has_items = await (await conn.execute(
+            "SELECT 1 FROM close_run_items WHERE run_id = %s LIMIT 1", (run_id,))).fetchone()
+    skip = r["customers_done"] if has_items or r["customers_done"] == 0 else 0
+
     for i, cust in enumerate(customers, start=1):
+        if i <= skip:
+            continue
         try:
             async with tenant_tx(tenant_id) as conn:
                 lines = await plan_customer(conn, ctx, cust)
@@ -298,17 +307,19 @@ async def run(tenant_id: UUID, run_id: UUID, after_customer: Hook | None = None)
                         currency=ctx.currency, fy_start_month=ctx.fy_start_month, kind="invoice",
                         period_month=r["month"], close_run_id=run_id,
                         effective_date=next_month(r["month"]) - timedelta(days=1))
+                    await _record_digest(conn, tenant_id, run_id, cust, plan_digest(cust, lines))
                 await _progress(conn, run_id, i)
         except invoicing.DuplicateRequest:
             # Another worker invoiced this customer for this run at the same
-            # moment. Its invoice stands; record our progress and move on.
+            # moment, and stored the digest with it. Its invoice stands.
             async with tenant_tx(tenant_id) as conn:
                 await _progress(conn, run_id, i)
-        if lines:
-            digests.append(plan_digest(cust, lines))
         if after_customer:
             await after_customer(i)
 
+    async with tenant_tx(tenant_id) as conn:
+        digests = [row["digest"] for row in await (await conn.execute(
+            "SELECT digest FROM close_run_items WHERE run_id = %s", (run_id,))).fetchall()]
     digest = result_hash(digests)
     async with tenant_tx(tenant_id) as conn:
         cur = await (await conn.execute("SELECT * FROM close_runs WHERE id = %s FOR UPDATE", (run_id,))).fetchone()
@@ -322,6 +333,13 @@ async def run(tenant_id: UUID, run_id: UUID, after_customer: Hook | None = None)
         await conn.execute("UPDATE periods SET status = 'closed', closed_at = now() WHERE tenant_id = %s AND month = %s",
                            (tenant_id, r["month"]))
         return await (await conn.execute("SELECT * FROM close_runs WHERE id = %s", (run_id,))).fetchone()
+
+
+async def _record_digest(conn, tenant_id, run_id, customer_id, digest: dict) -> None:
+    await conn.execute(
+        """INSERT INTO close_run_items (run_id, customer_id, tenant_id, digest) VALUES (%s, %s, %s, %s::jsonb)
+           ON CONFLICT (run_id, customer_id) DO NOTHING""",
+        (run_id, customer_id, tenant_id, json.dumps(digest)))
 
 
 async def _progress(conn, run_id, i: int) -> None:
