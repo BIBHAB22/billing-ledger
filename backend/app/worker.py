@@ -77,6 +77,33 @@ async def run_one() -> bool:
     return True
 
 
+async def housekeeping(stop: asyncio.Event) -> None:
+    """Periodic work that is not a queued job: anchoring ledger heads outside the
+    database, and draining invoices spooled while the database was down. Both
+    are safe in every worker at once (file lock; advisory lock)."""
+    from .services import anchors, spool
+    next_anchor = 0.0
+    loop = asyncio.get_running_loop()
+    while not stop.is_set():
+        now = loop.time()
+        if now >= next_anchor:
+            next_anchor = now + settings.anchor_interval
+            try:
+                if n := await anchors.anchor_all():
+                    log.info("anchored %d ledger heads", n)
+            except Exception as e:                       # database down: try again next time
+                log.warning("anchoring skipped: %s", e)
+        try:
+            if n := await spool.drain():
+                log.info("issued %d spooled invoices", n)
+        except Exception as e:
+            log.warning("spool drain skipped: %s", e)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=2)
+        except TimeoutError:
+            pass
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     await db.open_pools()
@@ -85,6 +112,7 @@ async def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     log.info("worker %s started", settings.worker_id)
+    side = asyncio.create_task(housekeeping(stop))
     while not stop.is_set():
         try:
             if not await run_one():
@@ -94,6 +122,7 @@ async def main() -> None:
         except Exception:
             log.exception("worker loop error; retrying")   # e.g. database restarting
             await asyncio.sleep(1)
+    await side
     await db.close_pools()
 
 

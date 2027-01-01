@@ -17,6 +17,7 @@ x-backend: &backend
     PROVIDER_TIMEOUT: "3"
     PROVIDER_WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?run make env first}
     SPOOL_DIR: /spool
+    ANCHOR_DIR: /anchors
   depends_on:
     migrate:
       condition: service_completed_successfully
@@ -24,6 +25,7 @@ x-backend: &backend
 x-api: &api
   <<: *backend
   command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--root-path", "/api"]
+  volumes: [spool:/spool]              # invoices accepted while the database is down
   deploy: { resources: { limits: { cpus: "0.5", memory: 512M } } }
   healthcheck:
     test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
@@ -61,6 +63,9 @@ services:
       <<: *db-env
       DB_OWNER_USER: postgres
       DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?run make env first}
+      ANCHOR_DIR: /anchors             # make verify reads the anchors
+      SPOOL_DIR: /spool
+    volumes: [anchors:/anchors:ro, spool:/spool:ro]
     depends_on:
       db: { condition: service_healthy }
 
@@ -71,11 +76,11 @@ services:
   worker1:
     <<: *worker
     environment: { <<: *backend-env, WORKER_ID: worker1 }
-    volumes: [spool:/spool]
+    volumes: [spool:/spool, anchors:/anchors]
   worker2:
     <<: *worker
     environment: { <<: *backend-env, WORKER_ID: worker2 }
-    volumes: [spool:/spool]
+    volumes: [spool:/spool, anchors:/anchors]
 
   provider:
     build: ./backend
@@ -110,3 +115,4 @@ volumes:
   pgdata:
   providerdata:
   spool:
+  anchors:                           # kept apart from the database: see services/anchors.py

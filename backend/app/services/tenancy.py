@@ -23,14 +23,25 @@ def hash_key(key: str) -> bytes:
 
 
 async def tenant_for_key(key: str) -> Tenant | None:
+    """Keys are cached for 30 s. If the database cannot be reached, a key that
+    was valid when last seen keeps working (stale-if-error), so invoices can
+    still be spooled during an outage. Revoking a key therefore takes effect
+    within 30 s normally, and only after the database is back during one."""
+    import psycopg
+    from psycopg_pool import PoolTimeout
     h = hash_key(key)
     hit = _cache.get(h)
     if hit and hit[0] > time.monotonic():
         return hit[1]
-    async with system_tx() as conn:
-        row = await (await conn.execute(
-            """SELECT t.id, t.currency, t.fy_start_month FROM api_keys k JOIN tenants t ON t.id = k.tenant_id
-               WHERE k.key_hash = %s""", (h,))).fetchone()
+    try:
+        async with system_tx(timeout=3) as conn:
+            row = await (await conn.execute(
+                """SELECT t.id, t.currency, t.fy_start_month FROM api_keys k JOIN tenants t ON t.id = k.tenant_id
+                   WHERE k.key_hash = %s""", (h,))).fetchone()
+    except (psycopg.OperationalError, PoolTimeout):
+        if hit and hit[1] is not None:
+            return hit[1]
+        raise
     tenant = Tenant(row["id"], row["currency"].strip(), row["fy_start_month"]) if row else None
     _cache[h] = (time.monotonic() + TTL, tenant)
     return tenant

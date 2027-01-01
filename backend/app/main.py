@@ -15,7 +15,7 @@ from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 
 from . import db
-from .services import customers, ingest, invoicing, ledger
+from .services import customers, ingest, invoicing, ledger, spool
 from .services.tenancy import Tenant, tenant_for_key
 
 
@@ -144,19 +144,54 @@ async def create_invoice(body: ManualInvoiceIn, tenant: TenantDep,
                          idempotency_key: Annotated[str, Header(min_length=8, max_length=200)]):
     lines = [invoicing.LineIn(l.description, l.quantity, l.unit_price) for l in body.lines]
     key = f"manual:{idempotency_key}"
-    async with db.tenant_tx(tenant.id) as conn:
-        if not await (await conn.execute("SELECT 1 FROM customers WHERE id = %s", (body.customer_id,))).fetchone():
-            raise HTTPException(404, "customer not found")
     try:
-        async with db.tenant_tx(tenant.id) as conn:
-            issued = await invoicing.issue(conn, tenant.id, customer_id=body.customer_id, lines=lines,
-                                           request_key=key, currency=tenant.currency,
-                                           fy_start_month=tenant.fy_start_month)
-    except invoicing.DuplicateRequest:
-        async with db.tenant_tx(tenant.id) as conn:
-            issued = await invoicing.lookup(conn, tenant.id, key)
-    return {"id": issued.id, "number": f"{issued.fy}-{issued.number:06d}", "fy": issued.fy,
-            "sequence": issued.number, "total": str(issued.total), "replayed": not issued.created}
+        async with db.tenant_tx(tenant.id, timeout=3) as conn:
+            if not await (await conn.execute("SELECT 1 FROM customers WHERE id = %s", (body.customer_id,))).fetchone():
+                raise HTTPException(404, "customer not found")
+        try:
+            async with db.tenant_tx(tenant.id, timeout=3) as conn:
+                issued = await invoicing.issue(conn, tenant.id, customer_id=body.customer_id, lines=lines,
+                                               request_key=key, currency=tenant.currency,
+                                               fy_start_month=tenant.fy_start_month)
+        except invoicing.DuplicateRequest:
+            async with db.tenant_tx(tenant.id, timeout=3) as conn:
+                issued = await invoicing.lookup(conn, tenant.id, key)
+    except (psycopg.OperationalError, PoolTimeout) as e:
+        # Database unreachable: accept the invoice into the durable spool. It is
+        # numbered when the database is back (services/spool.py). If the commit
+        # itself was lost, the drain finds the invoice by its request key.
+        rec = spool.put(tenant.id, tenant.currency, tenant.fy_start_month, idempotency_key,
+                        body.model_dump(mode="json"))
+        return JSONResponse(status_code=202, content={
+            "status": "spooled", "reference": rec["ref"], "accepted_at": rec["accepted_at"],
+            "detail": "database unavailable; the invoice is accepted and will be numbered when it is back",
+            "check": f"/v1/spool/{rec['ref']}", "reason": str(e)[:120]})
+    return JSONResponse(status_code=201, content={
+        "id": str(issued.id), "number": f"{issued.fy}-{issued.number:06d}", "fy": issued.fy,
+        "sequence": issued.number, "total": str(issued.total), "replayed": not issued.created})
+
+
+@app.get("/v1/spool/{ref}")
+async def get_spooled(ref: str, tenant: TenantDep):
+    """What became of an invoice accepted while the database was down."""
+    try:
+        async with db.tenant_tx(tenant.id, timeout=3) as conn:
+            row = await (await conn.execute(
+                """SELECT r.status, r.detail, r.accepted_at, r.drained_at, i.id, i.fy, i.number, i.total
+                     FROM invoice_spool_results r LEFT JOIN invoices i ON i.id = r.invoice_id
+                    WHERE r.ref = %s""", (ref,))).fetchone()
+    except (psycopg.OperationalError, PoolTimeout):
+        row = None
+    if row:
+        out = {"reference": ref, "status": row["status"], "detail": row["detail"],
+               "accepted_at": row["accepted_at"], "drained_at": row["drained_at"]}
+        if row["id"]:
+            out |= {"invoice_id": row["id"], "number": f"{row['fy']}-{row['number']:06d}", "total": str(row["total"])}
+        return out
+    rec = spool.pending(ref)
+    if rec is None or rec["tenant_id"] != str(tenant.id):
+        raise HTTPException(404, "unknown reference")
+    return {"reference": ref, "status": "pending", "accepted_at": rec["accepted_at"]}
 
 
 @app.get("/v1/invoices/{invoice_id}")

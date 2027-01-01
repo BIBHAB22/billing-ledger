@@ -50,9 +50,9 @@ async def close_pools() -> None:
 
 @asynccontextmanager
 async def tenant_tx(tenant_id: UUID | str, pool: AsyncConnectionPool | None = None,
-                    isolation: str | None = None) -> AsyncIterator[AsyncConnection]:
+                    isolation: str | None = None, timeout: float | None = None) -> AsyncIterator[AsyncConnection]:
     pool = pool or app_pool()
-    async with pool.connection() as conn:
+    async with pool.connection(timeout=timeout) as conn:
         async with conn.transaction():
             if isolation:
                 await conn.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation}")
@@ -61,7 +61,7 @@ async def tenant_tx(tenant_id: UUID | str, pool: AsyncConnectionPool | None = No
 
 
 @asynccontextmanager
-async def system_tx() -> AsyncIterator[AsyncConnection]:
-    async with system_pool().connection() as conn:
+async def system_tx(timeout: float | None = None) -> AsyncIterator[AsyncConnection]:
+    async with system_pool().connection(timeout=timeout) as conn:
         async with conn.transaction():
             yield conn
