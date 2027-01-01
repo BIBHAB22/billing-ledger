@@ -1,0 +1,93 @@
+load test against http://lb/api: 7 tenants, 9,957,278 ledger entries
+
+[invoicing] 200 simultaneous invoices for E2E Co
+  n=200 p50=800.2ms p95=1045.1ms p99=1065.8ms max=1076.3ms codes={201: 200}
+  => PASS  Concurrent invoicing: 200/200 created, numbers 3001..3200, contiguous=True, duplicates=0, 5xx=0, whole FY gapless in DB=True  (target: 200 simultaneous: no gaps, duplicates or server errors)
+
+[balance] 3000 past-date balances for Northwind Analytics (2,734,639 transactions; 9,957,278 ledger entries in the database), concurrency 16
+  customer AR    n=2388 p50=10.3ms p95=147.0ms p99=578.5ms max=1612.4ms codes={200: 2388}
+  tenant CASH    n=332 p50=42.0ms p95=125.1ms p99=543.9ms max=742.3ms codes={200: 332}
+  tenant REVENUE n=280 p50=23.7ms p95=159.4ms p99=628.0ms max=1058.4ms codes={200: 280}
+  all            n=3000 p50=12.7ms p95=146.9ms p99=578.5ms max=1612.4ms codes={200: 3000}  (364 req/s)
+  => PASS  Balance on a past date: p95 147 ms overall; customer AR p95 147 ms, tenant CASH p95 125 ms, tenant REVENUE p95 159 ms; errors 0; 0 of 50 answers differ from a plain SUM  (target: p95 < 300 ms with 9,957,278 entries)
+
+[fairness] victim Orchid Health, noisy Bluebird Logistics, 30s per phase
+  B alone        n=450 p50=14.9ms p95=24.4ms p99=30.2ms max=35.4ms codes={200: 450}
+  B with A at 10x n=450 p50=5.4ms p95=10.8ms p99=21.4ms max=26.2ms codes={200: 450}
+  A (noisy)      n=3000 p50=4.3ms p95=7.6ms p99=23.9ms max=58.5ms codes={200: 3000}
+  => PASS  Fairness: B p95 24 -> 11 ms (-56%), p50 15 -> 5 ms; B errors 0; A got 0 x 429 of 3000  (target: noisy tenant at 10x adds <= 25% to others' response time)
+
+[ingestion] 2000 events/s for 600s, batches of 100 (5 re-sent duplicates each), across 7 tenants
+  t=  10s  last 10s:   1998 events/s  p95 22 ms  retries {}
+  t=  20s  last 10s:   2000 events/s  p95 21 ms  retries {}
+  t=  30s  last 10s:   2000 events/s  p95 19 ms  retries {}
+  t=  40s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t=  50s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t=  60s  last 10s:   1990 events/s  p95 20 ms  retries {}
+  t=  70s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t=  80s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t=  90s  last 10s:   1990 events/s  p95 20 ms  retries {}
+  t= 100s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 110s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 120s  last 10s:   1990 events/s  p95 20 ms  retries {}
+  t= 130s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 140s  last 10s:   1990 events/s  p95 20 ms  retries {}
+  t= 150s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 160s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 170s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 180s  last 10s:   1990 events/s  p95 20 ms  retries {}
+  t= 190s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 200s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 210s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 220s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 230s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 240s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 250s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 260s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 270s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 280s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 290s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 300s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 310s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 320s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 330s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 340s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 350s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 360s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 370s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 380s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 390s  last 10s:   1990 events/s  p95 20 ms  retries {}
+  t= 400s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 410s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 420s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 430s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 440s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 450s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 460s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 470s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 480s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 490s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 500s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 510s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 520s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 530s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 540s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 550s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 560s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 570s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  t= 580s  last 10s:   2010 events/s  p95 20 ms  retries {}
+  t= 590s  last 10s:   2000 events/s  p95 20 ms  retries {}
+  n=12000 p50=15.5ms p95=19.9ms p99=38.9ms max=122.8ms codes={200: 12000}
+  batches 12000, outcomes {'accepted': 1140000, 'duplicate': 59965}, duplicates sent 59965, retries {}
+  usage_events rows stored for this run: 1,140,000 (accepted per API: 1,140,000)
+  => PASS  Ingestion: 2,000 events/s over 600s; p95 20 ms; duplicates detected 59,965/59,965 sent; stored 1,140,000 = accepted 1,140,000; 5xx 0; 429 retries 0  (target: 2,000 events/s for 600s with 5% duplicates)
+  => n/a   Recovery: measured by `make chaos`  (target: work resumes after any single process is killed)
+
+====================================================================================================
+RESULTS  2027-01-01 07:00Z  entries=9,957,278
+PASS  Concurrent invoicing     200/200 created, numbers 3001..3200, contiguous=True, duplicates=0, 5xx=0, whole FY gapless in DB=True
+PASS  Balance on a past date   p95 147 ms overall; customer AR p95 147 ms, tenant CASH p95 125 ms, tenant REVENUE p95 159 ms; errors 0; 0 of 50 answers differ from a plain SUM
+PASS  Fairness                 B p95 24 -> 11 ms (-56%), p50 15 -> 5 ms; B errors 0; A got 0 x 429 of 3000
+PASS  Ingestion                2,000 events/s over 600s; p95 20 ms; duplicates detected 59,965/59,965 sent; stored 1,140,000 = accepted 1,140,000; 5xx 0; 429 retries 0
+n/a   Recovery                 measured by `make chaos`
+{"results": [{"area": "Concurrent invoicing", "target": "200 simultaneous: no gaps, duplicates or server errors", "measured": "200/200 created, numbers 3001..3200, contiguous=True, duplicates=0, 5xx=0, whole FY gapless in DB=True", "passed": true}, {"area": "Balance on a past date", "target": "p95 < 300 ms with 9,957,278 entries", "measured": "p95 147 ms overall; customer AR p95 147 ms, tenant CASH p95 125 ms, tenant REVENUE p95 159 ms; errors 0; 0 of 50 answers differ from a plain SUM", "passed": true}, {"area": "Fairness", "target": "noisy tenant at 10x adds <= 25% to others' response time", "measured": "B p95 24 -> 11 ms (-56%), p50 15 -> 5 ms; B errors 0; A got 0 x 429 of 3000", "passed": true}, {"area": "Ingestion", "target": "2,000 events/s for 600s with 5% duplicates", "measured": "2,000 events/s over 600s; p95 20 ms; duplicates detected 59,965/59,965 sent; stored 1,140,000 = accepted 1,140,000; 5xx 0; 429 retries 0", "passed": true}, {"area": "Recovery", "target": "work resumes after any single process is killed", "measured": "measured by `make chaos`", "passed": null}]}

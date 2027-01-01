@@ -1,0 +1,39 @@
+--- tenant-wide REVENUE, on 2026-03-15, as known at 2026-05-01, with rollups sealed (B = 2026-04-01)
+                                                                                                    QUERY PLAN                                                                                                    
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Result (actual time=3.998..3.999 rows=1 loops=1)
+   Buffers: shared hit=524
+   InitPlan 1
+     ->  Aggregate (actual time=0.033..0.033 rows=1 loops=1)
+           Buffers: shared hit=5
+           ->  Bitmap Heap Scan on ledger_rollups (actual time=0.026..0.029 rows=14 loops=1)
+                 Recheck Cond: ((account_id = 13155) AND (recorded_month < '2026-04-01'::date) AND (effective_month < '2026-03-01'::date))
+                 Filter: (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
+                 Heap Blocks: exact=1
+                 Buffers: shared hit=5
+                 ->  Bitmap Index Scan on ledger_rollups_pkey (actual time=0.013..0.013 rows=14 loops=1)
+                       Index Cond: ((account_id = 13155) AND (recorded_month < '2026-04-01'::date) AND (effective_month < '2026-03-01'::date))
+                       Buffers: shared hit=4
+   InitPlan 2
+     ->  Aggregate (actual time=0.019..0.020 rows=1 loops=1)
+           Buffers: shared hit=4
+           ->  Index Only Scan using ledger_entries_balance_v2 on ledger_entries (actual time=0.019..0.019 rows=0 loops=1)
+                 Index Cond: ((account_id = 13155) AND (effective_date >= '2026-03-01'::date) AND (effective_date <= '2026-03-15'::date) AND (recorded_at <= '2026-05-01 00:00:00+00'::timestamp with time zone))
+                 Filter: (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
+                 Heap Fetches: 0
+                 Buffers: shared hit=4
+   InitPlan 3
+     ->  Aggregate (actual time=3.943..3.943 rows=1 loops=1)
+           Buffers: shared hit=515
+           ->  Index Only Scan using ledger_entries_recorded_idx on ledger_entries ledger_entries_1 (actual time=3.942..3.942 rows=0 loops=1)
+                 Index Cond: ((account_id = 13155) AND (recorded_at >= '2026-04-01 00:00:00+00'::timestamp with time zone) AND (recorded_at <= '2026-05-01 00:00:00+00'::timestamp with time zone))
+                 Filter: ((effective_date < '2026-03-01'::date) AND (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid))
+                 Rows Removed by Filter: 62274
+                 Heap Fetches: 0
+                 Buffers: shared hit=515
+ Planning:
+   Buffers: shared hit=197
+ Planning Time: 0.395 ms
+ Execution Time: 4.037 ms
+(34 rows)
+
