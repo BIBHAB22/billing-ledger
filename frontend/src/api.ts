@@ -99,8 +99,16 @@ export interface Note {
   updated_at: string | null;
 }
 
+// Amounts are shown in the signed-in tenant's number style: Indian grouping
+// (lakh, crore: 1,45,03,40,711.18) for INR, the browser's style otherwise.
+let displayCurrency = "";
+export function setDisplayCurrency(currency: string): void {
+  displayCurrency = currency;
+}
+export const numberLocale = () => (displayCurrency === "INR" ? "en-IN" : undefined);
+
 export const money = (s: string | number) =>
-  Number(s).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  Number(s).toLocaleString(numberLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const shortId = (id: string | null | undefined) => (id ? id.slice(0, 8) : "");
 

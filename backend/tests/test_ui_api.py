@@ -143,7 +143,7 @@ async def test_invoice_pages_are_number_ranges_newest_first(client, owner, tenan
     inv = owner.execute("SELECT * FROM invoices WHERE tenant_id = %s AND number <= 2", (tenant,)).fetchall()
     for row in inv:                                            # copies numbered 1..2 in the earlier year
         owner.execute("""INSERT INTO invoices (id, tenant_id, customer_id, fy, number, kind, currency, total, request_key)
-                         VALUES (gen_random_uuid(), %s, %s, %s, %s, 'invoice', 'USD', %s, %s)""",
+                         VALUES (gen_random_uuid(), %s, %s, %s, %s, 'invoice', 'INR', %s, %s)""",
                       (tenant, row["customer_id"], fy - 1, row["number"], row["total"], f"old:{row['number']}"))
     both = (await client.get("/v1/invoices", params={"page_size": 4, "page": 2})).json()
     assert both["total"] == 9 and [(i["fy"], i["number"]) for i in both["invoices"]] == [(fy, 3), (fy, 2), (fy, 1), (fy - 1, 2)]

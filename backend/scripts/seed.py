@@ -47,12 +47,12 @@ from app.services.invoicing import financial_year
 
 SIZES = {"small": 100_000, "medium": 1_000_000, "large": 10_000_000}
 HISTORY_MONTHS = 23
-TENANTS = [  # name, weight, currency, financial-year start month
-    ("Northwind Analytics", 0.55, "USD", 4),
-    ("Bluebird Logistics", 0.20, "EUR", 1),
-    ("Kestrel Media", 0.10, "GBP", 4),
-    ("Orchid Health", 0.10, "USD", 7),
-    ("Quarry Games", 0.05, "USD", 1),
+TENANTS = [  # name, weight, currency, financial-year start month (April is India's; others test the FY logic)
+    ("Northwind Analytics", 0.55, "INR", 4),
+    ("Bluebird Logistics", 0.20, "INR", 1),
+    ("Kestrel Media", 0.10, "INR", 4),
+    ("Orchid Health", 0.10, "INR", 7),
+    ("Quarry Games", 0.05, "INR", 1),
 ]
 PAID_SHARE = 0.92
 ENTRIES_PER_CUSTOMER_MONTH = 2 + 2 * PAID_SHARE

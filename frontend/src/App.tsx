@@ -1,7 +1,7 @@
 // App shell: API-key sign-in, sidebar navigation, search, theme, hash routes
 // (so a refresh keeps your place).
 import { useCallback, useEffect, useState } from "react";
-import { api, getKey, setKey, type Filters } from "./api";
+import { api, getKey, setDisplayCurrency, setKey, type Filters } from "./api";
 import { ClosePage } from "./ClosePage";
 import { CustomersPage } from "./CustomersPage";
 import { Dashboard } from "./Dashboard";
@@ -61,7 +61,7 @@ export function App() {
 
   useEffect(() => {
     if (!key) return;
-    api<{ name: string; currency: string }>("/v1/tenant").then(setTenant, (e) => {
+    api<{ name: string; currency: string }>("/v1/tenant").then((t) => { setDisplayCurrency(t.currency.trim()); setTenant(t); }, (e) => {
       if (e.status === 401) { setKey(null); setKeyState(null); }
     });
   }, [key]);

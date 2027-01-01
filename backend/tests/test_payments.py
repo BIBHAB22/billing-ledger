@@ -172,10 +172,10 @@ async def test_reconciliation_explains_every_difference(client, pclient, prov, t
     queued = (await pay(client, (await make_invoice(client))[0])).json()        # not sent yet
 
     retried = (await pay(client, (await make_invoice(client))[0])).json()
-    await pclient.charge(str(tenant), retried["id"], "", "100.00", "USD")       # a duplicate call reached it
+    await pclient.charge(str(tenant), retried["id"], "", "100.00", "INR")       # a duplicate call reached it
     await submit(tenant, retried["id"], pclient)
 
-    await pclient.charge(str(tenant), "stray-key-" + uuid4().hex, "", "5.00", "USD")   # key we never issued
+    await pclient.charge(str(tenant), "stray-key-" + uuid4().hex, "", "5.00", "INR")   # key we never issued
 
     rec = await reconcile(tenant, pclient)
     by_payment = {d["payment_id"]: d["category"] for d in rec["differences"]}

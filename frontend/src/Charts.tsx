@@ -2,7 +2,7 @@
 // with a crosshair tooltip. One series each, so no legend; the series colour
 // (--series) was checked for contrast on both themes' surfaces.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { money } from "./api";
+import { money, numberLocale } from "./api";
 
 export function Sparkline({ values, label }: { values: number[]; label: string }) {
   const id = useId();
@@ -26,7 +26,8 @@ export function Sparkline({ values, label }: { values: number[]; label: string }
 }
 
 const MONTH = new Intl.DateTimeFormat(undefined, { month: "short", year: "2-digit", timeZone: "UTC" });
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+// Axis labels: "2 Cr" / "50 L" for INR, "8m" / "600" otherwise.
+const compact = { format: (v: number) => new Intl.NumberFormat(numberLocale(), { notation: "compact", maximumFractionDigits: 1 }).format(v) };
 
 export function AreaChart({ months, values, currency, fill = false }: {
   months: string[]; values: number[]; currency: string; fill?: boolean;
