@@ -134,6 +134,8 @@ export function ClosePage({ runId, openRun }: { runId: string | null; openRun: (
 
   return (
     <div className="close">
+      <header className="pagehead"><h1>Period close</h1>
+        <p className="muted">Close a month: one invoice per customer, resumable after any crash, recalculable.</p></header>
       <section className="card">
         <h2>Close a month</h2>
         <form onSubmit={start} className="toolbar">

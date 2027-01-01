@@ -15,9 +15,11 @@ interface Props {
   filters: Filters;
   setFilters: (f: Filters) => void;
   openCustomer: (id: string) => void;
+  title: string;
+  jumpToSeq: number | null;
 }
 
-export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer }: Props) {
+export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, title, jumpToSeq }: Props) {
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -31,6 +33,10 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer }:
   }, [asOf]);
 
   const visibleSeq = summary?.visible_seq ?? 0;
+  // Opened from search with a transaction number: jump there once the size is known.
+  useEffect(() => {
+    if (jumpToSeq && visibleSeq && jumpToSeq <= visibleSeq) setJump({ index: jumpToSeq - 1, nonce: Date.now() });
+  }, [jumpToSeq, visibleSeq]);
   const ledger = useLedger(visibleSeq, filters);
   useEffect(() => { setSelected(null); setOpened(null); }, [filters, asOf]);
 
@@ -103,6 +109,11 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer }:
 
   return (
     <div className="ledger">
+      <header className="pagehead">
+        <h1>{title}</h1>
+        <p className="muted">{title === "Invoices" ? "Every invoice posting, newest at the end. Open one to drill down."
+          : "Every ledger transaction, hash-chained and append-only."}</p>
+      </header>
       <TimeBar asOf={asOf} setAsOf={setAsOf} summary={summary} hidden={hidden} />
       <form className="toolbar" onSubmit={doGoto} aria-label="Filters">
         <label>Kind <select id="filter-kind" value={filters.kind ?? ""} onChange={(e) => setFilter("kind", e.target.value)}>

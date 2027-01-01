@@ -20,10 +20,11 @@ interface CustomerDetail {
   personal_data: { name?: string; email?: string } | null;
 }
 
-export function CustomersPage({ id, openCustomer, showInLedger }: {
-  id: string | null; openCustomer: (id: string) => void; showInLedger: (id: string) => void;
+export function CustomersPage({ id, initialQuery, openCustomer, showInLedger }: {
+  id: string | null; initialQuery: string; openCustomer: (id: string) => void; showInLedger: (id: string) => void;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
+  useEffect(() => setQ(initialQuery), [initialQuery]);
   const [list, setList] = useState<Customer[]>([]);
   useEffect(() => {
     const t = setTimeout(() => api<{ customers: Customer[] }>("/v1/customers", { params: { q, limit: 50 } })
@@ -32,6 +33,9 @@ export function CustomersPage({ id, openCustomer, showInLedger }: {
   }, [q]);
 
   return (
+    <>
+    <header className="pagehead"><h1>Customers</h1>
+      <p className="muted">Personal data is encrypted per customer; notes are safe to edit together.</p></header>
     <div className="customers">
       <aside className="card list">
         <label>Find <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="external ref, e.g. cust-0001" /></label>
@@ -47,6 +51,7 @@ export function CustomersPage({ id, openCustomer, showInLedger }: {
       {id ? <CustomerDetailView key={id} id={id} showInLedger={showInLedger} />
           : <p className="muted pad">Pick a customer, or open one from an invoice.</p>}
     </div>
+    </>
   );
 }
 
