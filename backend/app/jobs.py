@@ -35,3 +35,11 @@ async def close_job(job: dict) -> None:
     async def heartbeat(_: int) -> None:
         await extend_lease(job)
     await close.run(UUID(str(job["tenant_id"])), UUID(job["payload"]["run_id"]), after_customer=heartbeat)
+
+
+@handler("payment.submit")
+async def payment_submit(job: dict) -> None:
+    from .services import payments
+    from .services.provider_client import get_client
+    # RetryLater propagates: the job is retried with backoff until the outcome is known.
+    await payments.submit(UUID(str(job["tenant_id"])), UUID(job["payload"]["payment_id"]), get_client())

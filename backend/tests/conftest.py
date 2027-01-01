@@ -6,6 +6,7 @@ import pytest
 
 BASE_DB = os.environ.get("DB_NAME", "billing")
 os.environ["DB_NAME"] = f"{BASE_DB}_test"     # must happen before app.config is imported
+os.environ.setdefault("PROVIDER_WEBHOOK_SECRET", __import__("secrets").token_hex(16))
 
 from app.config import conninfo, settings  # noqa: E402
 
