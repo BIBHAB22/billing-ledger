@@ -461,3 +461,34 @@ main { overflow: hidden; }
 @media (max-width: 1100px) { .dashgrid { grid-template-columns: minmax(0, 1fr) 300px; } }
 /* Cards in the scrolling profile keep their natural height (the panel scrolls, cards don't shrink). */
 .profile > * { flex: none; }
+
+/* Page controls under lists */
+.pagerbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 8px 4px 0; flex: none; }
+.pagerbar .pager-nav { display: flex; align-items: center; gap: 4px; }
+.pagerbar select { padding: 3px 6px; font-size: 12px; }
+.gridcol { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.gridcol > .vgrid { flex: 1; min-height: 0; }
+.invoices { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tablecard { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0 0 10px; overflow: hidden; }
+.tablecard .scroll-area { outline: none; }
+.tablecard .pagerbar { padding: 8px 14px 0; border-top: 1px solid var(--line); }
+.invtable { margin: 0; }
+.invtable thead th { position: sticky; top: 0; background: var(--card); z-index: 1; padding: 10px 8px; }
+.invtable td { padding: 8px; white-space: nowrap; }
+.invtable tbody tr { cursor: pointer; }
+.invtable tbody tr:hover td { background: var(--hover); }
+.invtable tbody tr.sel td { background: var(--accent-soft); }
+.invtable tbody tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.src-period-close { background: rgba(79, 123, 255, .14); color: var(--blue-text); border-color: transparent; }
+.src-API { background: rgba(63, 207, 142, .14); color: var(--green-text); border-color: transparent; }
+@container (max-width: 760px) { .invtable th:nth-child(6), .invtable td:nth-child(6), .invtable th:nth-child(4), .invtable td:nth-child(4) { display: none; } }
+/* The invoice table adapts to its own card's width (e.g. beside the open panel). */
+.tablecard, .gridcol { container-type: inline-size; }
+@container (max-width: 560px) {
+  .pagerbar { flex-direction: column; align-items: stretch; gap: 6px; }
+  .pagerbar .pager-nav { justify-content: space-between; }
+  .invtable th:nth-child(3), .invtable td:nth-child(3), .invtable th:nth-child(7), .invtable td:nth-child(7) { display: none; }
+}
+.split.with-panel:has(.tablecard) { grid-template-columns: minmax(0, 1fr) 440px; }
+@container (max-width: 560px) { .invtable td:nth-child(2) .muted { display: none; } .invtable td { padding: 8px 6px; } }

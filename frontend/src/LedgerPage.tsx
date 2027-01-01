@@ -1,8 +1,10 @@
 // Ledger explorer with filters, time view and drill-down.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, shortId, when, whenShort, type Filters, type LedgerSummary, type Txn } from "./api";
 import { InvoicePanel } from "./InvoicePanel";
+import { Pager } from "./Pager";
 import { useLedger } from "./useLedger";
+import { usePagedLedger } from "./usePagedLedger";
 import { VirtualRows } from "./VirtualRows";
 
 const ROW = 30;
@@ -19,6 +21,8 @@ interface Props {
   jumpToSeq: number | null;
 }
 
+type Mode = "pages" | "scroll";
+
 export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, title, jumpToSeq }: Props) {
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +30,11 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
   const [opened, setOpened] = useState<Txn | null>(null);
   const [jump, setJump] = useState<{ index: number; nonce: number } | null>(null);
   const [goto, setGoto] = useState("");
+  // Pages (default) or one continuous scroll over every row; remembered.
+  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("ledgerMode") as Mode) || "pages");
+  const [page, setPage] = useState(1);
+  const [size, setSize] = useState(() => Number(localStorage.getItem("ledgerPageSize")) || 100);
+  const selectAfterLoad = useRef<number | null>(null);      // row to select once a page has loaded
 
   useEffect(() => {
     setSummary(null);
@@ -33,33 +42,57 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
   }, [asOf]);
 
   const visibleSeq = summary?.visible_seq ?? 0;
-  // Opened from search with a transaction number: jump there once the size is known.
+  const ledger = useLedger(mode === "scroll" ? visibleSeq : 0, filters);
+  const paged = usePagedLedger(mode === "pages" ? visibleSeq : 0, filters, page, size);
+  const filtered = Object.values(filters).some((v) => v);
+
+  useEffect(() => { setSelected(null); setOpened(null); setPage(1); }, [filters, asOf, mode, size]);
+  // A filtered view that ends before the requested page: settle on its last page.
+  useEffect(() => { if (paged.pages !== null && page > paged.pages) setPage(paged.pages); }, [paged.pages, page]);
+
+  // Go to a transaction number: in pages mode, its page, then its row.
+  const goToSeq = useCallback((n: number) => {
+    if (!n || n > visibleSeq) return;
+    if (mode === "scroll") { setJump({ index: n - 1, nonce: Date.now() }); return; }
+    const p = Math.ceil(n / size);
+    selectAfterLoad.current = (n - 1) % size;
+    if (p === page && !paged.loading) { setJump({ index: selectAfterLoad.current, nonce: Date.now() }); selectAfterLoad.current = null; }
+    else setPage(p);
+  }, [visibleSeq, mode, size, page, paged.loading]);
   useEffect(() => {
-    if (jumpToSeq && visibleSeq && jumpToSeq <= visibleSeq) setJump({ index: jumpToSeq - 1, nonce: Date.now() });
-  }, [jumpToSeq, visibleSeq]);
-  const ledger = useLedger(visibleSeq, filters);
-  useEffect(() => { setSelected(null); setOpened(null); }, [filters, asOf]);
+    if (mode === "pages" && !paged.loading && selectAfterLoad.current !== null && paged.rows.length) {
+      setJump({ index: Math.min(selectAfterLoad.current, paged.rows.length - 1), nonce: Date.now() });
+      selectAfterLoad.current = null;
+    }
+  }, [paged.loading, paged.rows, mode]);
+  // Opened from the top-bar search with a transaction number.
+  useEffect(() => { if (jumpToSeq && visibleSeq) goToSeq(jumpToSeq); }, [jumpToSeq, visibleSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const open = useCallback((i: number) => {
-    const t = ledger.row(i);
-    if (t) setOpened(t);
-  }, [ledger]);
+  const rowAt = useCallback((i: number) => (mode === "pages" ? paged.rows[i] : ledger.row(i)), [mode, paged.rows, ledger]);
+  const open = useCallback((i: number) => { const t = rowAt(i); if (t) setOpened(t); }, [rowAt]);
+  const goPage = useCallback((n: number) => setPage(Math.max(1, paged.pages !== null ? Math.min(n, paged.pages) : n)), [paged.pages]);
 
-  // Escape closes the detail panel and returns focus to the grid.
+  // Escape closes the panel; / focuses filters; [ and ] flip pages.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
       if (e.key === "Escape" && opened) {
         setOpened(null);
         (document.querySelector(".vviewport") as HTMLElement | null)?.focus();
       }
-      if (e.key === "/" && !(e.target instanceof HTMLInputElement)) {
+      if (e.key === "/" && !typing) {
         e.preventDefault();
         (document.getElementById("filter-kind") as HTMLElement | null)?.focus();
+      }
+      if (mode === "pages" && !typing && (e.key === "]" || e.key === "[")) {
+        e.preventDefault();
+        if (e.key === "]" && (paged.pages !== null ? page < paged.pages : paged.hasNext)) goPage(page + 1);
+        if (e.key === "[" && page > 1) goPage(page - 1);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [opened]);
+  }, [opened, mode, page, paged.pages, paged.hasNext, goPage]);
 
   const header = useMemo(() => (
     <>
@@ -71,11 +104,11 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
   ), []);
 
   const renderRow = useCallback((i: number) => {
-    const t = ledger.row(i);
+    const t = rowAt(i);
     if (!t) {
-      return ledger.filtered && i >= ledger.total - 1 && !ledger.done
+      return mode === "scroll" && ledger.filtered && i >= ledger.total - 1 && !ledger.done
         ? <span className="loadingrow">Searching… scanned to seq {ledger.scannedTo.toLocaleString()} of {visibleSeq.toLocaleString()}</span>
-        : <><span className="c-seq num muted">{ledger.filtered ? "" : (i + 1).toLocaleString()}</span><span className="skeleton" /></>;
+        : <><span className="c-seq num muted">{mode === "scroll" && !ledger.filtered ? (i + 1).toLocaleString() : ""}</span><span className="skeleton" /></>;
     }
     const amount = t.entries.reduce((s, [, , a]) => (Number(a) > 0 ? s + Number(a) : s), 0);
     return (
@@ -95,24 +128,34 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
         <span className="c-amt num">{money(amount)}</span>
       </>
     );
-  }, [ledger, visibleSeq]);
+  }, [rowAt, mode, ledger, visibleSeq]);
 
+  const noop = useCallback(() => undefined, []);
   const setFilter = (k: keyof Filters, v: string) => setFilters({ ...filters, [k]: v || undefined });
   const doGoto = (e: React.FormEvent) => {
     e.preventDefault();
-    const n = parseInt(goto.replace(/[,\s]/g, ""), 10);
-    if (n >= 1 && n <= visibleSeq) setJump({ index: n - 1, nonce: Date.now() });
+    goToSeq(parseInt(goto.replace(/[,\s]/g, ""), 10));
   };
 
   if (error) return <div className="error">{error}</div>;
   const hidden = summary ? summary.head_seq - summary.visible_seq : 0;
+  const total = mode === "pages" ? paged.rows.length : ledger.total;
+  const from = paged.rows.length ? (page - 1) * size + 1 : 0;
+  const to = from ? from + paged.rows.length - 1 : 0;
 
   return (
     <div className="ledger">
-      <header className="pagehead">
-        <h1>{title}</h1>
-        <p className="muted">{title === "Invoices" ? "Every invoice posting, newest at the end. Open one to drill down."
-          : "Every ledger transaction, hash-chained and append-only."}</p>
+      <header className="pagehead row between">
+        <div>
+          <h1>{title}</h1>
+          <p className="muted">Every ledger transaction, hash-chained and append-only.</p>
+        </div>
+        <div className="seg small" role="radiogroup" aria-label="How to browse">
+          <button role="radio" aria-checked={mode === "pages"} className={mode === "pages" ? "on" : ""}
+                  onClick={() => { setMode("pages"); localStorage.setItem("ledgerMode", "pages"); }}>Pages</button>
+          <button role="radio" aria-checked={mode === "scroll"} className={mode === "scroll" ? "on" : ""}
+                  onClick={() => { setMode("scroll"); localStorage.setItem("ledgerMode", "scroll"); }}>Continuous scroll</button>
+        </div>
       </header>
       <TimeBar asOf={asOf} setAsOf={setAsOf} summary={summary} hidden={hidden} />
       <form className="toolbar" onSubmit={doGoto} aria-label="Filters">
@@ -124,27 +167,42 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
                                onChange={(e) => setFilter("customer_id", e.target.value.trim())} /></label>
         <label>Effective <input type="date" value={filters.eff_from ?? ""} onChange={(e) => setFilter("eff_from", e.target.value)} /></label>
         <label>to <input type="date" value={filters.eff_to ?? ""} onChange={(e) => setFilter("eff_to", e.target.value)} /></label>
-        {ledger.filtered
+        {filtered
           ? <button type="button" onClick={() => setFilters({})}>Clear filters</button>
           : <label>Go to seq <input value={goto} onChange={(e) => setGoto(e.target.value)} size={10} inputMode="numeric" />
               <button type="submit">Go</button></label>}
-        <span className="count">
-          {ledger.filtered
-            ? `${(ledger.total - (ledger.done ? 0 : 1)).toLocaleString()}${ledger.done ? "" : "+"} matches`
-            : `${visibleSeq.toLocaleString()} transactions`}
-        </span>
+        {mode === "scroll" && (
+          <span className="count">
+            {ledger.filtered
+              ? `${(ledger.total - (ledger.done ? 0 : 1)).toLocaleString()}${ledger.done ? "" : "+"} matches`
+              : `${visibleSeq.toLocaleString()} transactions`}
+          </span>
+        )}
       </form>
-      {ledger.error && <div className="error">{ledger.error}</div>}
+      {(mode === "pages" ? paged.error : ledger.error) && <div className="error">{mode === "pages" ? paged.error : ledger.error}</div>}
       <div className={"split" + (opened ? " with-panel" : "")}>
-        {summary
-          ? <VirtualRows total={ledger.total} rowHeight={ROW} selected={selected} onSelect={setSelected} onOpen={open}
-                         onRange={ledger.onRange} renderRow={renderRow} header={header} jumpTo={jump}
-                         label="Ledger transactions. Arrow keys move, Enter opens, Escape closes." />
-          : <div className="muted pad">Loading ledger…</div>}
+        <div className="gridcol">
+          {summary
+            ? <VirtualRows total={total} rowHeight={ROW} selected={selected} onSelect={setSelected} onOpen={open}
+                           onRange={mode === "pages" ? noop : ledger.onRange} renderRow={renderRow} header={header} jumpTo={jump}
+                           label="Ledger transactions. Arrow keys move, Enter opens, Escape closes." />
+            : <div className="muted pad">Loading ledger…</div>}
+          {mode === "pages" && summary && (
+            <Pager page={page} pages={paged.pages} hasNext={paged.hasNext} onPage={goPage} from={from} to={to}
+                   total={paged.total} pageSize={size} sizes={[50, 100, 200, 500]} label="Ledger pages"
+                   busy={paged.loading && filtered ? true : paged.loading}
+                   onPageSize={(n) => { setSize(n); localStorage.setItem("ledgerPageSize", String(n)); }} />
+          )}
+          {mode === "pages" && paged.loading && filtered && paged.scannedTo > 0 && (
+            <p className="muted small">Searching… scanned to seq {paged.scannedTo.toLocaleString()} of {visibleSeq.toLocaleString()}</p>
+          )}
+        </div>
         {opened && <TxnPanel txn={opened} onClose={() => setOpened(null)} openCustomer={openCustomer}
                              filterCustomer={(c) => setFilters({ customer_id: c })} />}
       </div>
-      <p className="hint">↑ ↓ PgUp PgDn Home End to move · Enter to open · Esc to close · / for filters · drag the scrollbar to jump</p>
+      <p className="hint">{mode === "pages"
+        ? "↑ ↓ to move · Enter to open · Esc to close · [ ] to change page · / for filters"
+        : "↑ ↓ PgUp PgDn Home End to move · Enter to open · Esc to close · / for filters · drag the scrollbar to jump"}</p>
     </div>
   );
 }

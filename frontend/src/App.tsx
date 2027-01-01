@@ -7,6 +7,7 @@ import { CustomersPage } from "./CustomersPage";
 import { Dashboard } from "./Dashboard";
 import { Icon } from "./Icon";
 import { LedgerPage } from "./LedgerPage";
+import { InvoicesPage } from "./InvoicesPage";
 import { PaymentsPage } from "./PaymentsPage";
 
 type Route =
@@ -57,11 +58,6 @@ export function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-
-  // The Invoices entry is the ledger filtered to invoice postings.
-  useEffect(() => {
-    if (route.page === "invoices") setFilters({ kind: "invoice" });
-  }, [route.page]);
 
   useEffect(() => {
     if (!key) return;
@@ -123,11 +119,11 @@ export function App() {
         </header>
         <main>
           {active === "overview" && <Dashboard tenantName={tenant?.name ?? ""} go={go} />}
-          {(active === "ledger" || active === "invoices") && (
+          {active === "ledger" && (
             <LedgerPage asOf={asOf} setAsOf={setAsOf} filters={filters} setFilters={setFilters} openCustomer={openCustomer}
-                        title={active === "invoices" ? "Invoices" : "Ledger"}
-                        jumpToSeq={route.page === "ledger" ? route.seq : null} />
+                        title="Ledger" jumpToSeq={route.page === "ledger" ? route.seq : null} />
           )}
+          {active === "invoices" && <InvoicesPage openCustomer={openCustomer} />}
           {active === "payments" && <PaymentsPage />}
           {route.page === "close" && <ClosePage runId={route.id} openRun={(id) => go(id ? `#/close/${id}` : "#/close")} />}
           {route.page === "customers" && <CustomersPage id={route.id} initialQuery={route.q} openCustomer={openCustomer}
