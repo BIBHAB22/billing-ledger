@@ -46,6 +46,23 @@ bucket sized in events/s, shared through the database or split across API
 processes) and to cap a tenant's share of each process's DB pool. Not done
 yet; recorded in FAILURES.md when that is written.
 
+## Issuing invoices while the database is down
+
+`python3 scripts/db_outage_demo.py <api key>` stops the database container,
+posts five invoices through the load balancer, starts the database and polls
+each provisional reference ([raw](results/db-outage.txt)):
+
+| | |
+|---|---|
+| With the database stopped | 5 of 5 `POST /v1/invoices` answered `202 spooled` in 0-10 ms |
+| After it started | all 5 issued 3.1 s later, numbered 2027-000002..000006 in the order accepted, no gaps |
+
+The first attempt at this demo accepted only 1 of 5: the other API processes
+had never seen the key and could not check it without the database, and
+waited 3 s for a connection first. Fixed with a key cache shared through the
+spool volume (hashes only, 24 h) and by not waiting on a database that failed
+in the last 2 s.
+
 ## Recovery (`make chaos`)
 
 `make chaos` creates a fresh tenant, then for 120 s runs real work through the
@@ -77,6 +94,14 @@ Final run, seed 42 ([raw](results/chaos/3-after-resume-fix-seed42.txt)):
 A second seed ([raw](results/chaos/4-after-resume-fix-seed7.txt)) crashed a different mix 18 times
 (api1-3 x3 each, worker1 x4, worker2 x3, db, lb): every check passes, 705 payments
 matched, clients waited at most 2.9 s, the close paused at most 17 s.
+
+With the invoice spool and anchors in place ([raw](results/chaos/5-with-spool-and-anchors-seed42.txt)):
+16 crashes including the database 4 times; every check passes, including
+"ledger matches anchors kept outside the database". 262 invoice attempts were
+answered `202 spooled` during or just after a database crash; the chaos
+client retried each until it got its number, and each of the 411 requests
+still produced exactly one invoice. Fewer invoices went through than in
+earlier runs (411 vs ~690) because of those retries.
 
 **What chaos found, and what changed.** Every run passed every financial
 check, but the close recovered far more slowly than designed:
