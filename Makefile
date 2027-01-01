@@ -4,7 +4,7 @@ SEED ?= 42
 SIZE ?= small
 RUN := $(COMPOSE) run --rm --no-deps migrate
 
-.PHONY: env up down seed load chaos verify test logs ps clean frontend
+.PHONY: env up down seed load chaos verify test logs ps clean frontend key
 
 SECRETS := DB_OWNER_PASSWORD APP_DB_PASSWORD SYSTEM_DB_PASSWORD PROVIDER_WEBHOOK_SECRET
 
@@ -40,6 +40,9 @@ load: env ## Load test against every target; raw output kept in results/raw/
 
 chaos: ## Kill processes at random during load, then check every rule
 	python3 scripts/chaos.py --seed $(SEED)
+
+key: env ## make key [TENANT="Quarry Games"] [CREATE=1]: print a new API key (lists tenants without TENANT)
+	@$(RUN) python -m scripts.apikey $(if $(TENANT),--tenant "$(TENANT)") $(if $(CREATE),--create) 2>&1 | grep -v "^ Container"
 
 verify: env ## Ledger balances, hash chain intact, matches invoices and payments
 	$(RUN) python -m scripts.verify
