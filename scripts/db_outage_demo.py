@@ -18,7 +18,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY, COUNT = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 5
-BASE = "http://localhost:8088/api"
+def _lb_port() -> str:
+    env = ROOT / ".env"
+    for line in (env.read_text().splitlines() if env.exists() else []):
+        if line.startswith("LB_PORT="):
+            return line.split("=", 1)[1].strip()
+    return "8088"
+
+
+BASE = f"http://localhost:{_lb_port()}/api"
 
 
 def call(method, path, body=None, headers=None):
