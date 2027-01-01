@@ -218,23 +218,38 @@ the same scenario ([raw](results/load-full.txt)). Still under the target.
 
 ## Other bottlenecks found while building the interface
 
-**Reconciliation scanned the whole ledger: 5 s -> 0.13 s.** To find which
-payments were already posted, reconciliation selected every transaction of
-kind `payment` for the tenant. There is no index on `kind`, so for Northwind
-it read all 2.7M transactions, even though Northwind has no card payments.
-Measured through the API: about 5 s per reconciliation. Fix: look the
-postings up by their idempotency keys (`payment:<id>`), which have a unique
-index per tenant: 0.13 s (`17716b8`).
+Raw output: [`results/ui-bottlenecks.txt`](results/ui-bottlenecks.txt), re-measured
+2027-01-01 on the large seed (Northwind: 2,735,203 transactions, 1,432,302
+invoices) by [`scripts/measure_ui_bottlenecks.sh`](scripts/measure_ui_bottlenecks.sh).
 
-**Invoice pages at any depth: 50-100 ms.** Paging 1.43M invoices with OFFSET
-would read and discard every earlier row on deep pages. Because invoice
-numbers are gapless per financial year, the position of an invoice in the
-list is computable from the yearly counters, so every page is an index range
-on (tenant, year, number). Measured through the API, 50 per page:
+**Reconciliation scanned the whole ledger.** To find which payments were
+already posted, reconciliation selected every transaction of kind `payment`.
+There is no index on `kind`, so for Northwind it read all 2.7M transactions,
+although Northwind has no card payments. Fix (`17716b8`): look the postings
+up by their idempotency keys (`payment:<id>`), which have a unique index per
+tenant.
 
-| Page | Time |
+| Query, as `billing_app` under row-level security | Plan | Time (3 runs) |
+|---|---|---|
+| Before: `WHERE kind = 'payment'` | Seq Scan, ~188k pages read | 1,451 / 786 / 725 ms |
+| After: `WHERE tenant_id = … AND idempotency_key = ANY(…)` | Index Scan | under 0.1 ms |
+
+The whole `GET /v1/reconciliation` now takes 3-6 ms through nginx. When the
+fix was made the endpoint was timed at about 5 s before and 0.13 s after, on
+the development server; that output was not saved, so the figures above, which
+re-run the old query against the same data, replace it.
+
+**Invoice pages at any depth.** Paging 1.43M invoices with OFFSET would read
+and discard every earlier row on deep pages. Because invoice numbers are
+gapless per financial year, the position of an invoice in the list is
+computable from the yearly counters, so every page is an index range on
+(tenant, year, number). Through nginx, 50 per page, 5 runs each:
+
+| Page | 5 runs |
 |---|---|
-| 1 | 98 ms |
-| 14,000 | 63 ms |
-| 28,673 (last) | 47 ms |
+| 1 | 4-6 ms |
+| 14,000 | 4 ms |
+| 28,647 (last) | 2-3 ms |
 
+Deep pages cost the same as the first one. (An earlier note gave 47-98 ms;
+that was through the development server and was not saved.)
