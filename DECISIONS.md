@@ -94,6 +94,15 @@ and read-only except for the job table.
   canonical form and hash chain as the application, and checked by
   `make verify` like any other data. Going through the API would take hours
   for 10M entries; COPY takes about four minutes.
+- **`make chaos` crashes processes, it does not stop them.** The SIGKILL is
+  sent from the Docker host's process namespace, so Docker records a crash and
+  its restart policy restarts the process, as it would in production. The
+  script only waits; recovery has to come from the system itself.
+- **Database errors in a job retry after 1 s**, not with the growing delay
+  used for real failures: a lost connection says nothing about the job.
+- **A resumed close starts at the next customer.** Each customer's digest is
+  stored with its invoice, so the run's result hash does not require
+  re-planning customers already done.
 
 ## Approaches considered and rejected
 - **A Postgres `SEQUENCE` for invoice numbers.** Fast, but sequences are not
@@ -126,3 +135,7 @@ and read-only except for the job table.
   (another serialisation point next to the hash chain head), and it only
   answers "now", not "on a past date as known at a past time". Rejected for
   sealed rollups, which never change once written.
+- **`docker kill` / `docker compose kill` for chaos.** Docker treats both as a
+  deliberate stop and does not restart the container, so the chaos script
+  would have to restart it, which is exactly the manual repair the recovery
+  target rules out. `colima ssh kill -9` works but only with Colima.

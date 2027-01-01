@@ -24,7 +24,7 @@ Fairness re-run with warm-up and a flood phase: [`results/fairness.txt`](results
 | Concurrent invoicing | 200 simultaneous for one client | 200/200 created, numbers 3001..3200 contiguous, 0 duplicates, 0 server errors; the whole financial year is gapless in the database | PASS |
 | Fairness | a client at 10x normal load adds <= 25% to others | victim p95 22 ms alone, 11 ms with the other client at 10x | PASS, but see below |
 | Fairness under flood (our own, harder test) | | victim p95 22 ms -> **574 ms** while one client sends as fast as 64 connections allow | **FAIL** |
-| Recovery | work resumes after any single process is killed | not driven by `make load`; `make chaos` is next | not yet measured |
+| Recovery | work resumes after any single process is killed | `make chaos`: 16 crashes in 2 minutes (API processes, workers, database, load balancer) during ingestion, invoicing, payments and a 4,000-customer close; every check passes, nothing repaired by hand; clients waited at most 3.2 s; the close paused at most 17 s (the 15 s worker lease). See [Recovery](#recovery-make-chaos) | PASS |
 
 **How "normal load" is defined.** The victim (Orchid Health) sends 10
 ingestion batches of 20 events and 5 balance reads per second. 10x is the
@@ -45,6 +45,69 @@ the database's 1.5 CPUs. The fix would be to budget by events (a per-tenant toke
 bucket sized in events/s, shared through the database or split across API
 processes) and to cap a tenant's share of each process's DB pool. Not done
 yet; recorded in FAILURES.md when that is written.
+
+## Recovery (`make chaos`)
+
+`make chaos` creates a fresh tenant, then for 120 s runs real work through the
+load balancer (usage batches, invoices each followed by a payment with the
+provider's faults on, and the close of a 4,000-customer month) while it
+SIGKILLs a random process every 4-10 s: API processes, workers, the database,
+the provider or nginx, plus the worker running the close once it is 20% done.
+The kill comes from the Docker host's process namespace, so Docker sees a
+crash and its restart policy brings the process back; the script never
+repairs anything. Clients retry with the same idempotency keys. Afterwards it
+compares what every client was told with what is stored, and runs the full
+`make verify`.
+
+Final run, seed 42 ([raw](results/chaos/3-after-resume-fix-seed42.txt)):
+
+| Check | Result |
+|---|---|
+| crashes | 16: worker1 x4, api1 x3, db x3, worker2 x2, api3 x2, api2, lb |
+| every acknowledged usage event stored exactly once | 80,400 acknowledged, 80,400 stored |
+| each invoice request created exactly one invoice, the one the client was told | 685 / 685, 0 differ |
+| each payment request created one payment, which reached a final state | 685 / 685 (654 succeeded, 31 declined) |
+| provider asked to charge each payment key at most once | 685 charges, 0 keys charged twice; 35 payments needed up to 4 submit attempts |
+| reconciliation | 685 matched, 0 errors, 0 pending |
+| close finished and recalculates identically | 4000/4000, identical |
+| `make verify` (every tenant, 10M entries) | all rules hold |
+| client impact | 17 requests needed retries; median 0.2 s, longest 3.2 s until success |
+| close impact | longest pause 17 s; four pauses of 15-17 s, one per worker crash during the close |
+
+A second seed ([raw](results/chaos/4-after-resume-fix-seed7.txt)) crashed a different mix 18 times
+(api1-3 x3 each, worker1 x4, worker2 x3, db, lb): every check passes, 705 payments
+matched, clients waited at most 2.9 s, the close paused at most 17 s.
+
+**What chaos found, and what changed.** Every run passed every financial
+check, but the close recovered far more slowly than designed:
+
+1. *First run* ([raw](results/chaos/1-first-run-seed42.txt)): the close sat at
+   1,253 of 4,000 customers for about 50 s. After two database crashes the
+   close job had failed twice with "server closed the connection", and the
+   worker counted that as a failed attempt, so its retry delay grew as for a
+   bug, up to 30 s. **Fix:** database errors now retry after 1 s; other
+   failures keep the growing delay (`b7df32c`, with a test).
+2. *Second run* ([raw](results/chaos/2-after-retry-fix-seed42.txt)): the close
+   made no progress for **114 s**. Cause: a resumed close re-planned every
+   customer it had already invoiced, only to rebuild the run's result hash,
+   and the progress counter did not move until it passed its old position.
+   Each crash at customer N cost N customers of work, and the next crash
+   started the walk again. **Fix:** each customer's digest is stored in the
+   same transaction as its invoice and the progress counter, and a resume
+   starts at the next customer (migration 006, with a test).
+   `recalculate()` still re-derives everything from the frozen inputs, so a
+   wrong stored digest would be caught.
+3. *After both fixes*: longest pause 17 s, the 15 s lease plus a poll. The
+   close advanced from 244 to 2,601 customers while processes were being
+   crashed.
+
+**What chaos does not cover.** It crashes one process at a time. It does not
+cut the network between processes, fill the disk, lose the database's data
+(only the process), or crash the host; those belong to FAILURES.md. nginx is
+a single process: while it restarts (about a second) every request fails and
+clients retry. Recovery after a worker crash is bounded by the 15 s lease; a
+shorter lease means faster takeover but more false takeovers from a worker
+that is only slow.
 
 ## Bottleneck: balance on a past date at 10M entries
 
