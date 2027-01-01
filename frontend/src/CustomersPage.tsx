@@ -18,6 +18,7 @@ import { api, ApiError, money, shortId, when, whenShort, type Note, type Txn, ty
 import { AreaChart } from "./Charts";
 import { Icon } from "./Icon";
 import { Avatar } from "./Avatar";
+import { ExportMenu } from "./ExportMenu";
 import { InvoicePanel } from "./InvoicePanel";
 
 interface Customer { id: string; external_ref: string; erased: boolean; name: string | null; email: string | null }
@@ -107,6 +108,8 @@ export function CustomersPage({ id, initialQuery, openCustomer, showInLedger }: 
           <p className="muted">{total !== null ? `${total.toLocaleString()} customers · ` : ""}personal data encrypted per
             customer · notes safe to edit together</p>
         </div>
+        <ExportMenu dataset="customers" params={{ q }}
+                    note={`${q ? `Customers starting “${q}”` : "All customers"} (${matches.toLocaleString()}), with decrypted names and emails. Handle the file as personal data.`} />
       </header>
       <div className="customers">
         <aside className="card clist" aria-label="Customer list">
