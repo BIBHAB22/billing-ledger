@@ -100,3 +100,16 @@ async def test_dashboard_adds_up_without_scanning(client, tenant, owner):
     d = (await client.get("/v1/dashboard", params={"months": 3})).json()
     assert d["balances"] == {"cash": "60.00", "revenue": "100.00", "receivable": "40.00"}
     assert len(d["months"]) == 3 and d["series"]["cash_in"][-1] == "60.00"
+
+
+async def test_customer_list_names_search_and_erasure(client):
+    r = await client.post("/v1/customers", json={"external_ref": "zz-ada-001", "name": "Ada L", "email": "ada@x.test"})
+    cid = r.json()["id"]
+    await client.post("/v1/customers", json={"external_ref": "zz-bob-002", "name": "Bob", "email": "b@x.test"})
+    found = (await client.get("/v1/customers", params={"q": "zz-ada"})).json()
+    assert [c["name"] for c in found["customers"]] == ["Ada L"] and found["total"] >= 2
+    assert (await client.get("/v1/customers", params={"q": cid})).json()["customers"][0]["external_ref"] == "zz-ada-001"
+    assert (await client.get("/v1/customers", params={"q": "zz_"})).json()["customers"] == []   # _ is literal
+    await client.delete(f"/v1/customers/{cid}/personal-data")
+    gone = (await client.get("/v1/customers", params={"q": "zz-ada"})).json()["customers"][0]
+    assert gone["erased"] and gone["name"] is None and gone["email"] is None

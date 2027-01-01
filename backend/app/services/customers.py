@@ -41,6 +41,15 @@ async def read_pii(conn: AsyncConnection, customer_id: UUID) -> dict | None:
     return json.loads(AESGCM(bytes(row["dek"])).decrypt(blob[:12], blob[12:], row["id"].bytes))
 
 
+def decrypt(customer_id: UUID, cipher: bytes | None, dek: bytes | None) -> dict | None:
+    """Personal data from a row that already carries the ciphertext and the key
+    (for lists, without a query per customer). None once erased."""
+    if cipher is None or dek is None:
+        return None
+    blob = bytes(cipher)
+    return json.loads(AESGCM(bytes(dek)).decrypt(blob[:12], blob[12:], customer_id.bytes))
+
+
 async def erase(conn: AsyncConnection, customer_id: UUID) -> bool:
     await conn.execute("DELETE FROM customer_keys WHERE customer_id = %s", (customer_id,))
     res = await conn.execute(

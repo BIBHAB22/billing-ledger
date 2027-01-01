@@ -420,11 +420,30 @@ async def ledger_transactions(tenant: TenantDep, from_seq: int = 1, limit: int =
 # --- UI: customers and notes (conflicting edits) ---------------------------
 @app.get("/v1/customers")
 async def list_customers(tenant: TenantDep, q: str = "", limit: int = 50):
+    """Customers by external reference (prefix search), or one by id. Names are
+    decrypted here for the page returned; they cannot be searched, because
+    they are only stored encrypted."""
+    q = q.strip()
     async with db.tenant_tx(tenant.id) as conn:
+        try:
+            by_id = UUID(q)
+        except ValueError:
+            by_id = None
+        if by_id:
+            where, args = "c.id = %s", (by_id,)
+        else:
+            where, args = "c.external_ref LIKE %s", (q.replace("%", r"\%").replace("_", r"\_") + "%",)
         rows = await (await conn.execute(
-            """SELECT id, external_ref, erased_at IS NOT NULL AS erased FROM customers
-                WHERE external_ref >= %s ORDER BY external_ref LIMIT %s""", (q, min(limit, 200)))).fetchall()
-    return {"customers": rows}
+            f"""SELECT c.id, c.external_ref, c.erased_at, c.pii_cipher, k.dek
+                  FROM customers c LEFT JOIN customer_keys k ON k.customer_id = c.id
+                 WHERE {where} ORDER BY c.external_ref LIMIT %s""", (*args, min(limit, 200)))).fetchall()
+        total = (await (await conn.execute("SELECT count(*) AS n FROM customers")).fetchone())["n"]
+    out = []
+    for r in rows:
+        pii = customers.decrypt(r["id"], r["pii_cipher"], r["dek"])
+        out.append({"id": r["id"], "external_ref": r["external_ref"], "erased": r["erased_at"] is not None,
+                    "name": (pii or {}).get("name"), "email": (pii or {}).get("email")})
+    return {"customers": out, "total": total}
 
 
 @app.get("/v1/customers/{customer_id}")
