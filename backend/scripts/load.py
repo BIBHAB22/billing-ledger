@@ -295,27 +295,56 @@ async def scenario_fairness(client: httpx.AsyncClient, tenants: list[TenantInfo]
             await timed(client, stats, "GET", url, params=params, headers=auth(b))
         return ingest, read
 
+    # Warm-up, unmeasured: otherwise "alone" runs on cold connections and caches
+    # and looks slower than "loaded", which flatters the result.
+    ingest, read = victim(Stats())
+    await asyncio.gather(paced(10, 10, ingest), paced(5, 10, read))
+
     alone = Stats()
     ingest, read = victim(alone)
     await asyncio.gather(paced(10, phase_seconds, ingest), paced(5, phase_seconds, read))
-    print(f"  B alone        {alone.summary()}")
+    print(f"  B alone          {alone.summary()}")
 
     loaded, noisy = Stats(), Stats()
     ingest, read = victim(loaded)
 
-    async def flood(_: int) -> None:
+    async def tenfold(_: int) -> None:
         await timed(client, noisy, "POST", "/v1/usage", headers=auth(a),
                     json={"events": make_events(a, rng, 20, f"fair-{run}-a", counter)})
     await asyncio.gather(paced(10, phase_seconds, ingest), paced(5, phase_seconds, read),
-                         paced(100, phase_seconds, flood))
-    print(f"  B with A at 10x {loaded.summary()}")
-    print(f"  A (noisy)      {noisy.summary()}")
+                         paced(100, phase_seconds, tenfold))
+    print(f"  B with A at 10x  {loaded.summary()}")
+    print(f"  A at 10x         {noisy.summary()}")
     growth = (loaded.pct(95) / alone.pct(95) - 1) * 100
     report("Fairness", "noisy tenant at 10x adds <= 25% to others' response time",
            f"B p95 {alone.pct(95):.0f} -> {loaded.pct(95):.0f} ms ({growth:+.0f}%), "
            f"p50 {alone.pct(50):.0f} -> {loaded.pct(50):.0f} ms; B errors {loaded.server_errors}; "
            f"A got {noisy.codes.get(429, 0)} x 429 of {sum(noisy.codes.values())}",
            growth <= 25 and loaded.server_errors == 0 and alone.server_errors == 0)
+
+    # Informational stress: A sends as fast as 64 connections allow, in batches
+    # of 500. 10x "normal" does not saturate this system, so this is the phase
+    # that actually exercises the per-tenant limit (429 + Retry-After).
+    flooded, flood = Stats(), Stats()
+    ingest, read = victim(flooded)
+    stop = asyncio.Event()
+
+    async def hammer() -> None:
+        while not stop.is_set():
+            await timed(client, flood, "POST", "/v1/usage", headers=auth(a),
+                        json={"events": make_events(a, rng, 500, f"fair-{run}-f", counter)})
+
+    hammers = [asyncio.create_task(hammer()) for _ in range(64)]
+    await asyncio.gather(paced(10, phase_seconds, ingest), paced(5, phase_seconds, read))
+    stop.set()
+    await asyncio.gather(*hammers)
+    accepted = flood.codes.get(200, 0) * 500 / phase_seconds
+    growth_f = (flooded.pct(95) / alone.pct(95) - 1) * 100
+    print(f"  B with A flooding {flooded.summary()}")
+    print(f"  A flooding       {flood.summary()}  (~{accepted:,.0f} events/s accepted for A)")
+    report("Fairness (flood, info)", "B's p95 while A sends as fast as it can",
+           f"B p95 {alone.pct(95):.0f} -> {flooded.pct(95):.0f} ms ({growth_f:+.0f}%); B errors "
+           f"{flooded.server_errors}; A got {flood.codes.get(429, 0)} x 429 of {sum(flood.codes.values())}", None)
 
 
 async def scenario_ingestion(client: httpx.AsyncClient, tenants: list[TenantInfo], rng: random.Random,
