@@ -11,6 +11,9 @@ import logging
 import signal
 import traceback
 
+import psycopg
+from psycopg_pool import PoolTimeout
+
 from . import db
 from .config import settings
 from .jobs import HANDLERS, LEASE_SECONDS
@@ -19,6 +22,11 @@ log = logging.getLogger("worker")
 # Exponential backoff, capped: an outage must not leave a payment waiting minutes
 # after the provider is back.
 MAX_BACKOFF_SECONDS = 30
+# Losing the database says nothing about the job: retry it as soon as the
+# database is back instead of letting the delay grow as for a real failure.
+# (Measured in `make chaos`: after two database crashes a close waited 30 s.)
+TRANSIENT = (psycopg.OperationalError, PoolTimeout, ConnectionError)
+TRANSIENT_BACKOFF_SECONDS = 1
 
 
 async def claim() -> dict | None:
@@ -36,13 +44,14 @@ async def claim() -> dict | None:
                RETURNING j.*""", (settings.worker_id, LEASE_SECONDS))).fetchone()
 
 
-async def finish(job: dict, error: str | None) -> None:
+async def finish(job: dict, error: str | None, transient: bool = False) -> None:
     async with db.system_tx() as conn:
         if error is None:
             await conn.execute("UPDATE jobs SET done_at = now(), locked_until = NULL, last_error = NULL "
                                "WHERE id = %s AND locked_by = %s", (job["id"], settings.worker_id))
         else:
-            backoff = min(MAX_BACKOFF_SECONDS, 2 ** min(job["attempts"], 8))
+            backoff = (TRANSIENT_BACKOFF_SECONDS if transient
+                       else min(MAX_BACKOFF_SECONDS, 2 ** min(job["attempts"], 8)))
             await conn.execute(
                 """UPDATE jobs SET locked_until = NULL, last_error = %s,
                           run_after = now() + make_interval(secs => %s)
@@ -59,6 +68,9 @@ async def run_one() -> bool:
             raise LookupError(f"no handler for job kind {job['kind']!r}")
         await fn(job)
         await finish(job, None)
+    except TRANSIENT as e:
+        log.warning("job %s (%s) interrupted by a database problem, retrying: %s", job["id"], job["kind"], e)
+        await finish(job, traceback.format_exc(), transient=True)
     except Exception:
         log.exception("job %s (%s) failed", job["id"], job["kind"])
         await finish(job, traceback.format_exc())
