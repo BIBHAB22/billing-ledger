@@ -3,7 +3,8 @@
 // (GET /v1/invoices maps a page straight to a number range).
 // Keyboard: Up/Down select, Enter opens, Escape closes, [ and ] flip pages.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, money, whenShort } from "./api";
+import { api, money } from "./api";
+import { Avatar } from "./Avatar";
 import { InvoicePanel } from "./InvoicePanel";
 import { Pager } from "./Pager";
 
@@ -14,7 +15,9 @@ interface Row {
 }
 interface PageData { invoices: Row[]; total: number; page: number; pages: number; page_size: number; years: { fy: number; count: number }[] }
 
-const fmt = (fy: number, n: number) => `${fy}-${String(n).padStart(6, "0")}`;
+const MONTH = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" });
+const DATE = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 
 export function InvoicesPage({ openCustomer }: { openCustomer: (id: string) => void }) {
   const [page, setPage] = useState(1);
@@ -114,6 +117,14 @@ export function InvoicesPage({ openCustomer }: { openCustomer: (id: string) => v
       {error && <div className="error">{error}</div>}
       <div className={"split" + (open ? " with-panel" : "")}>
         <section className="card tablecard">
+          {rows.length > 0 && (
+            <div className="tablesum">
+              <span><strong>{rows.length}</strong> invoices on this page</span>
+              <span>Page total <strong className="num">{money(rows.reduce((a, r) => a + Number(r.total), 0))}</strong>{" "}
+                <span className="muted">{rows[0].currency}</span></span>
+              <span className="muted">{rows.filter((r) => r.source === "period close").length} from period closes</span>
+            </div>
+          )}
           <div className="scroll-area" ref={table} tabIndex={0} aria-label="Invoices">
             <table className="lines invtable">
               <thead>
@@ -124,15 +135,26 @@ export function InvoicesPage({ openCustomer }: { openCustomer: (id: string) => v
                 {rows.map((r, i) => (
                   <tr key={r.id} data-row={i} className={(i === sel ? "sel " : "") + (r.id === open ? "open" : "")}
                       onClick={() => { setSel(i); setOpen(r.id); }} aria-selected={i === sel}>
-                    <td className="mono">{fmt(r.fy, r.number)}{r.kind !== "invoice" && <span className="badge">{r.kind}</span>}</td>
-                    <td><button className="link" onClick={(e) => { e.stopPropagation(); openCustomer(r.customer_id); }}>
-                      {r.customer_name ?? r.customer_ref}</button>
-                      {r.customer_name && <span className="muted small"> {r.customer_ref}</span>}</td>
-                    <td>{r.period_month?.slice(0, 7) ?? "—"}</td>
-                    <td className="num">{r.lines}</td>
-                    <td className="num strong">{money(r.total)} <span className="muted small">{r.currency}</span></td>
-                    <td>{whenShort(r.issued_at)}</td>
-                    <td><span className={`badge src-${r.source.replace(/\s/g, "-")}`}>{r.source}</span></td>
+                    <td>
+                      <span className="invno"><span className="fy">{r.fy}-</span>{String(r.number).padStart(6, "0")}</span>
+                      {r.kind !== "invoice" && <span className="badge">{r.kind}</span>}
+                    </td>
+                    <td>
+                      <span className="who">
+                        <Avatar name={r.customer_name} fallback={r.customer_ref} />
+                        <span className="who-text">
+                          <button className="link" onClick={(e) => { e.stopPropagation(); openCustomer(r.customer_id); }}>
+                            {r.customer_name ?? r.customer_ref}</button>
+                          {r.customer_name && <span className="muted small">{r.customer_ref}</span>}
+                        </span>
+                      </span>
+                    </td>
+                    <td>{r.period_month ? <span className="chip">{MONTH.format(new Date(r.period_month))}</span> : <span className="muted">—</span>}</td>
+                    <td className="num muted">{r.lines}</td>
+                    <td className="num"><span className="amount">{money(r.total)}</span> <span className="muted small">{r.currency}</span></td>
+                    <td><span className="stack"><span>{DATE.format(new Date(r.issued_at))}</span>
+                      <span className="muted small">{TIME.format(new Date(r.issued_at))}</span></span></td>
+                    <td><span className={`src src-${r.source.replace(/\s/g, "-")}`}><i />{r.source}</span></td>
                   </tr>
                 ))}
                 {!loading && rows.length === 0 && <tr><td colSpan={7} className="muted">No invoices yet.</td></tr>}

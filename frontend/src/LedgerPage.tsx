@@ -1,13 +1,16 @@
 // Ledger explorer with filters, time view and drill-down.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, money, shortId, when, whenShort, type Filters, type LedgerSummary, type Txn } from "./api";
+import { api, money, shortId, when, whenShort, type Entry, type Filters, type LedgerSummary, type Txn } from "./api";
+import { Icon } from "./Icon";
 import { InvoicePanel } from "./InvoicePanel";
 import { Pager } from "./Pager";
 import { useLedger } from "./useLedger";
 import { usePagedLedger } from "./usePagedLedger";
 import { VirtualRows } from "./VirtualRows";
 
-const ROW = 30;
+const ROW = 44;
+const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const KIND_ICON: Record<string, string> = { invoice: "invoice", receipt: "payments", payment: "payments", adjustment: "bolt" };
 const KINDS = ["", "invoice", "receipt", "payment", "adjustment"];
 const ACCOUNTS = ["", "AR", "REVENUE", "CASH"];
 
@@ -98,7 +101,7 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
     <>
       <span className="c-seq num">Seq</span><span className="c-date">Effective</span>
       <span className="c-rec">Recorded</span><span className="c-kind">Kind</span>
-      <span className="c-ref">Reference</span><span className="c-entries">Entries</span>
+      <span className="c-ref">Reference</span><span className="c-entries">Debit → credit</span>
       <span className="c-amt num">Amount</span>
     </>
   ), []);
@@ -111,21 +114,29 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
         : <><span className="c-seq num muted">{mode === "scroll" && !ledger.filtered ? (i + 1).toLocaleString() : ""}</span><span className="skeleton" /></>;
     }
     const amount = t.entries.reduce((s, [, , a]) => (Number(a) > 0 ? s + Number(a) : s), 0);
+    const debits = t.entries.filter(([, , a]) => Number(a) > 0);
+    const credits = t.entries.filter(([, , a]) => Number(a) < 0);
+    const acct = ([code, cust]: Entry) => (
+      <span className={`acct a-${code}`} title={cust ? `${code} of customer ${cust}` : code}>
+        {code}{cust && <small>·{cust.slice(0, 4)}</small>}
+      </span>
+    );
     return (
       <>
-        <span className="c-seq num">{t.seq.toLocaleString()}</span>
-        <span className="c-date">{t.effective_date}</span>
-        <span className="c-rec" title={when(t.recorded_at)}>{whenShort(t.recorded_at)}</span>
-        <span className="c-kind"><span className={`badge k-${t.kind}`}>{t.kind}</span></span>
-        <span className="c-ref">{t.memo.number ? `#${t.memo.number}` : `${t.ref_type ?? ""} ${shortId(t.ref_id)}`}</span>
-        <span className="c-entries">
-          {t.entries.map(([code, cust, amt], k) => (
-            <span key={k} className={Number(amt) < 0 ? "cr" : "dr"}>
-              {code}{cust ? `·${cust.slice(0, 4)}` : ""} {Number(amt) > 0 ? "+" : ""}{money(amt)}
-            </span>
-          ))}
+        <span className="c-seq num"><span className="seqno">{t.seq.toLocaleString()}</span></span>
+        <span className="c-date">{DAY.format(new Date(t.effective_date))}</span>
+        <span className="c-rec muted" title={when(t.recorded_at)}>{whenShort(t.recorded_at)}</span>
+        <span className="c-kind"><span className={`badge kind k-${t.kind}`}><Icon name={KIND_ICON[t.kind] ?? "ledger"} size={12} /> {t.kind}</span></span>
+        <span className="c-ref">{t.memo.number
+          ? <span className="ref"><span className="muted">INV</span> {t.memo.number}</span>
+          : <span className="muted">{t.ref_type === "bank_import" ? "Bank" : t.ref_type ?? ""} {shortId(t.ref_id)}</span>}</span>
+        <span className="c-entries flow">
+          {debits[0] && acct(debits[0])}
+          <span className="arrow" aria-label="to">→</span>
+          {credits[0] && acct(credits[0])}
+          {t.entries.length > 2 && <span className="muted small">+{t.entries.length - 2}</span>}
         </span>
-        <span className="c-amt num">{money(amount)}</span>
+        <span className="c-amt num"><strong>{money(amount)}</strong></span>
       </>
     );
   }, [rowAt, mode, ledger, visibleSeq]);
