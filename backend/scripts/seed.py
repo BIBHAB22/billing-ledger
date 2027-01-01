@@ -113,6 +113,7 @@ class TenantSeeder:
         self.last_recorded = at(self.history[0]) - timedelta(days=1)
         self.counters: dict[int, int] = {}
         self.entries = 0
+        self.open_customers = OPEN_MONTH_CUSTOMERS     # customers with raw usage in the open month
 
     # -- setup -------------------------------------------------------------
     def existing_transactions(self) -> int | None:
@@ -279,7 +280,7 @@ class TenantSeeder:
         n = 0
         with self.conn.cursor().copy("""COPY usage_events (tenant_id, event_id, revision, customer_id, meter,
                                             quantity, occurred_at, received_at, payload_hash) FROM STDIN""") as cp:
-            for i, cid in enumerate(self.customers[:OPEN_MONTH_CUSTOMERS]):
+            for i, cid in enumerate(self.customers[:self.open_customers]):
                 for k in range(10):
                     meter = "api_calls" if k < 8 else "storage_gb"
                     qty = Decimal(rng.randint(100, 30_000)) if meter == "api_calls" else Decimal(rng.randint(1, 500))

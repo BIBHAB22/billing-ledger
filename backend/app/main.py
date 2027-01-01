@@ -9,6 +9,7 @@ from uuid import UUID
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
@@ -40,10 +41,15 @@ async def healthz():
     return {"ok": True}
 
 
-async def current_tenant(authorization: Annotated[str | None, Header()] = None) -> Tenant:
-    if not authorization or not authorization.startswith("Bearer "):
+# Declared as an HTTP bearer scheme so the docs page offers one "Authorize"
+# button; auto_error=False keeps our own 401 message.
+bearer = HTTPBearer(auto_error=False, description="API key; create one with `make key`")
+
+
+async def current_tenant(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None) -> Tenant:
+    if creds is None:
         raise HTTPException(401, "missing bearer API key")
-    tenant = await tenant_for_key(authorization.removeprefix("Bearer ").strip())
+    tenant = await tenant_for_key(creds.credentials.strip())
     if tenant is None:
         raise HTTPException(401, "unknown API key")
     return tenant
