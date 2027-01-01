@@ -30,11 +30,13 @@ down:
 clean: ## Remove containers and all data
 	$(COMPOSE) down -v
 
-seed: env ## make seed SEED=42 SIZE=small|medium|large|<entries>
+seed: env ## make seed SEED=42 SIZE=small|medium|large|<entries>  (large = 10M ledger entries)
 	$(RUN) python -m scripts.seed --seed $(SEED) --size $(SIZE)
 
-load: env ## Load test against every target
-	$(RUN) python -m scripts.load --base-url http://lb/api
+load: env ## Load test against every target; raw output kept in results/raw/
+	@mkdir -p results/raw
+	set -o pipefail; $(RUN) python -m scripts.load --base-url http://lb/api --seed $(SEED) $(LOAD_ARGS) \
+	  | tee results/raw/load-$$(date +%Y%m%d-%H%M%S).txt
 
 chaos: ## Kill processes at random during load, then check every rule
 	python3 scripts/chaos.py --seed $(SEED)
