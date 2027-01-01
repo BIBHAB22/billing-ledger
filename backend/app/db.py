@@ -17,6 +17,22 @@ from .config import settings
 
 _pools: dict[str, AsyncConnectionPool] = {}
 
+# After a failure, assume the database is still down for a moment instead of
+# making every request wait for a connection that will not come: the invoice
+# path spools at once and auth uses its cache.
+_down_until = 0.0
+
+
+def mark_down(seconds: float = 2.0) -> None:
+    global _down_until
+    import time
+    _down_until = time.monotonic() + seconds
+
+
+def probably_down() -> bool:
+    import time
+    return time.monotonic() < _down_until
+
 
 async def _configure(conn: AsyncConnection) -> None:
     conn.row_factory = dict_row
@@ -50,9 +66,9 @@ async def close_pools() -> None:
 
 @asynccontextmanager
 async def tenant_tx(tenant_id: UUID | str, pool: AsyncConnectionPool | None = None,
-                    isolation: str | None = None) -> AsyncIterator[AsyncConnection]:
+                    isolation: str | None = None, timeout: float | None = None) -> AsyncIterator[AsyncConnection]:
     pool = pool or app_pool()
-    async with pool.connection() as conn:
+    async with pool.connection(timeout=timeout) as conn:
         async with conn.transaction():
             if isolation:
                 await conn.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation}")
@@ -61,7 +77,7 @@ async def tenant_tx(tenant_id: UUID | str, pool: AsyncConnectionPool | None = No
 
 
 @asynccontextmanager
-async def system_tx() -> AsyncIterator[AsyncConnection]:
-    async with system_pool().connection() as conn:
+async def system_tx(timeout: float | None = None) -> AsyncIterator[AsyncConnection]:
+    async with system_pool().connection(timeout=timeout) as conn:
         async with conn.transaction():
             yield conn

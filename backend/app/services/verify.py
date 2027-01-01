@@ -179,6 +179,40 @@ def verify_rollups(conn: psycopg.Connection) -> list[Finding]:
     return out
 
 
+def verify_anchors(conn: psycopg.Connection, path=None) -> list[Finding]:
+    """Every head ever anchored outside the database must still be in the ledger:
+    catches removing the newest transactions together with the head, and
+    rewriting a tail of the chain with consistent hashes."""
+    from .anchors import anchor_file, read
+    path = path or anchor_file()
+    anchors, problems = read(path)
+    out = [Finding("anchors", None, p) for p in problems]
+    if not anchors:
+        return out
+    latest: dict[str, tuple[int, str]] = {}
+    for a in anchors:
+        if a.seq >= latest.get(a.tenant_id, (0, ""))[0]:
+            latest[a.tenant_id] = (a.seq, a.hash)
+    rows = conn.execute(
+        """SELECT a.tenant_id, a.seq, a.hash, encode(t.hash, 'hex') AS found
+             FROM unnest(%s::uuid[], %s::bigint[], %s::text[]) AS a(tenant_id, seq, hash)
+             LEFT JOIN ledger_transactions t ON t.tenant_id = a.tenant_id AND t.seq = a.seq""",
+        ([a.tenant_id for a in anchors], [a.seq for a in anchors], [a.hash for a in anchors])).fetchall()
+    for r in rows:
+        if r["found"] is None:
+            out.append(Finding("anchors", str(r["tenant_id"]),
+                               f"anchored transaction seq {r['seq']} no longer exists: newest transactions removed"))
+        elif r["found"] != r["hash"]:
+            out.append(Finding("anchors", str(r["tenant_id"]),
+                               f"seq {r['seq']} hash differs from its anchor: history rewritten and re-hashed"))
+    heads = {str(r["tenant_id"]): r["seq"] for r in conn.execute("SELECT tenant_id, seq FROM ledger_heads")}
+    for tid, (seq, _) in latest.items():
+        if heads.get(tid, 0) < seq:
+            out.append(Finding("anchors", tid, f"head says seq {heads.get(tid, 0)} but seq {seq} was anchored: "
+                                              f"head rolled back"))
+    return out
+
+
 def run_all(url: str) -> dict[str, list[Finding]]:
     with psycopg.connect(url, row_factory=dict_row) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -187,4 +221,5 @@ def run_all(url: str) -> dict[str, list[Finding]]:
             "invoices": verify_invoices(conn),
             "payments": verify_payments(conn),
             "balance rollups match entries": verify_rollups(conn),
+            "ledger matches anchors kept outside the database": verify_anchors(conn),
         }

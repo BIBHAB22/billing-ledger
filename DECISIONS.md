@@ -9,10 +9,22 @@ A gapless sequence needs one authority that knows the last number used. If the
 database that holds it is unreachable, any number handed out elsewhere can
 collide with or skip a number assigned by the database.
 **Protect:** gapless numbering (it is a legal requirement in many jurisdictions).
-**Give up:** the number is not always immediate. While the database is down, the
-API will accept the invoice request into a durable local spool and answer
-`202 Accepted` with a provisional reference; the number is assigned, in spool
-order, when the database returns. *(Spool: not built yet.)*
+**Give up:** the number is not always immediate. While the database is down,
+`POST /v1/invoices` writes the request to a spool volume (fsynced, atomic
+rename) and answers `202 Accepted` within milliseconds with a provisional
+reference. Workers drain the spool in the order requests were accepted, as
+soon as the database is back, through the normal issue path, so numbering
+stays gapless. `GET /v1/spool/{ref}` says what each became. Measured: five
+invoices spooled in 0-10 ms with the database stopped, all numbered 3 s after
+it came back, in order (`results/db-outage.txt`).
+Exactly once: the drain uses the same request key as the online path, so a
+client retry, a duplicate spool file or a crash between commit and deleting
+the file all end in one invoice. Also given up: the customer is only checked
+at drain time (an unknown customer is rejected then); the financial year and
+issued time are those of the drain; an API key is only accepted during an
+outage if one of the API processes saw it in the last 24 hours (shared disk
+cache of key hashes), and revoking a key during an outage takes effect once
+the database is back.
 
 ### 2. Ledger history can never change vs. personal data must be completely erased
 **Protect:** both, by keeping personal data out of the ledger. Ledger rows and
@@ -94,6 +106,11 @@ and read-only except for the job table.
   canonical form and hash chain as the application, and checked by
   `make verify` like any other data. Going through the API would take hours
   for 10M entries; COPY takes about four minutes.
+- **Ledger heads are anchored outside the database every 10 s** (a chained
+  JSON-lines file on its own volume; `make verify` checks it). Without this,
+  removing the newest transactions and rewinding the head, or rewriting a
+  tail with valid hashes, is invisible from inside the database. Entries
+  newer than the last anchor are not covered; the file is on the same host.
 - **`make chaos` crashes processes, it does not stop them.** The SIGKILL is
   sent from the Docker host's process namespace, so Docker records a crash and
   its restart policy restarts the process, as it would in production. The

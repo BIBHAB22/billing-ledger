@@ -46,6 +46,8 @@ class Settings:
     provider_timeout: float = float(os.environ.get("PROVIDER_TIMEOUT", "3"))
     webhook_secret: str = os.environ.get("PROVIDER_WEBHOOK_SECRET", "")
     spool_dir: str = os.environ.get("SPOOL_DIR", "./spool")
+    anchor_dir: str = os.environ.get("ANCHOR_DIR", "./anchors")
+    anchor_interval: float = float(os.environ.get("ANCHOR_INTERVAL", "10"))
     pool_size: int = int(os.environ.get("DB_POOL_SIZE", "10"))
     late_window_hours: int = int(os.environ.get("LATE_WINDOW_HOURS", "72"))
     worker_id: str = os.environ.get("WORKER_ID", f"worker-{os.getpid()}")

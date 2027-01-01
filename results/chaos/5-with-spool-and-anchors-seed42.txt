@@ -1,0 +1,68 @@
+[   0.0s] seed 42: 120s of crashes every 4-10s, through http://localhost:8088/api
+[  16.5s] tenant f2c73ac9-91f0-478a-9d9b-5421c3cf78ae: 175,585 history transactions, 40,000 usage events in 2026-12 to close
+[  16.6s] close of 2026-12 started: run ee6d6a80-45e5-4cd1-badf-d12c4e530396
+[  25.3s] CRASH worker2: pid 297238 killed (restart #1)  (close 439/4000 running)
+[  26.6s] progress: 7,300 events, 45 invoices, 45 payments acknowledged; close 439/4000 running; 19 failed attempts retried so far
+[  34.9s] CRASH api1: pid 297411 killed (restart #1)  (close 439/4000 running)
+[  36.6s] progress: 13,300 events, 80 invoices, 80 payments acknowledged; close 439/4000 running; 44 failed attempts retried so far
+[  41.8s] CRASH api1: pid 299357 killed (restart #2)  (close 503/4000 running)
+[  46.6s] progress: 20,000 events, 112 invoices, 112 payments acknowledged; close 761/4000 running; 71 failed attempts retried so far
+[  47.4s] CRASH worker1: pid 297355 killed (restart #1)  (close 800/4000 running)
+[  52.0s] CRASH worker1 (running the close, at 800/4000): pid 299986 killed (restart #2)
+[  56.6s] progress: 26,800 events, 157 invoices, 156 payments acknowledged; close 800/4000 running; 93 failed attempts retried so far
+[  57.5s] CRASH worker2: pid 298994 killed (restart #2)  (close 800/4000 running)
+[  66.0s] CRASH api2: pid 297471 killed (restart #1)  (close 981/4000 running)
+[  66.6s] progress: 33,400 events, 197 invoices, 197 payments acknowledged; close 1015/4000 running; 117 failed attempts retried so far
+[  73.9s] CRASH db: pid 297805 killed (restart #1)
+[  76.9s] progress: 38,400 events, 234 invoices, 234 payments acknowledged; close 1419/4000 running; 141 failed attempts retried so far
+[  79.2s] CRASH db: pid 301201 killed (restart #2)  (close 1419/4000 running)
+[  87.0s] progress: 45,100 events, 242 invoices, 242 payments acknowledged; close 1419/4000 running; 166 failed attempts retried so far
+[  87.8s] CRASH api3: pid 297294 killed (restart #1)  (close 1419/4000 running)
+[  93.0s] CRASH lb: pid 271071 killed (restart #5)
+[  97.0s] progress: 52,100 events, 289 invoices, 289 payments acknowledged; close 1828/4000 running; 175 failed attempts retried so far
+[  99.4s] CRASH api1: pid 299701 killed (restart #3)  (close 1968/4000 running)
+[ 105.3s] CRASH db: pid 301562 killed (restart #3)  (close 2245/4000 running)
+[ 107.0s] progress: 58,200 events, 316 invoices, 316 payments acknowledged; close 2245/4000 running; 207 failed attempts retried so far
+[ 113.2s] CRASH db: pid 302829 killed (restart #4)
+[ 117.0s] progress: 64,400 events, 344 invoices, 344 payments acknowledged; close 2245/4000 running; 222 failed attempts retried so far
+[ 122.0s] CRASH worker1: pid 300250 killed (restart #3)  (close 2314/4000 running)
+[ 127.0s] progress: 71,700 events, 384 invoices, 384 payments acknowledged; close 2314/4000 running; 247 failed attempts retried so far
+[ 132.2s] CRASH api3: pid 301955 killed (restart #2)  (close 2314/4000 running)
+[ 137.0s] progress: 78,000 events, 409 invoices, 409 payments acknowledged; close 2314/4000 running; 276 failed attempts retried so far
+[ 137.0s] crashes stopped (16: {'worker2': 2, 'api1': 3, 'worker1': 3, 'api2': 1, 'db': 4, 'api3': 2, 'lb': 1}); letting clients finish
+[ 139.4s] waiting for every service to be healthy again
+[ 141.4s] payments: 411/411 final
+[ 165.6s] close: 4000/4000 done
+
+client view
+  requests sent: 2,492; failed attempts retried with the same key:
+    invoice  no response: 2
+    invoice  202: 262
+    invoice  502: 1
+    payment  503: 1
+    usage    no response: 2
+    usage    503: 9
+  requests that needed retries: 151; time until they succeeded: median 0.2s, longest 8.3s (invoice)
+  close: longest pause without progress 16s; pauses of 3s or more: 4s, 12s, 15s, 15s, 15s, 16s
+
+checks
+PASS  every acknowledged event stored exactly once: 78,200 acknowledged, 78,200 stored
+PASS  each invoice request created exactly one invoice, the one the client was told: 411 acknowledged, 411 stored, 0 differ
+PASS  each payment request created one payment, and it reached a final state: 411 acknowledged, 411 stored, 0 not final (385 succeeded, 26 failed)
+PASS  the period close finished: done 4000/4000
+PASS  the provider was asked to charge each payment key at most once: 411 charges, 0 keys charged more than once; 23 payments needed more than one submit attempt (most: 3), each retry looked the key up first
+PASS  reconciliation with the provider: {'matched': 411}, errors 0, pending 0
+PASS  the close recalculates identically: identical
+
+--- make verify (every tenant) ---
+ok    ledger chain and balance
+ok    invoices
+ok    payments
+ok    balance rollups match entries
+ok    ledger matches anchors kept outside the database
+ok    period closes recalculate identically
+verified in 294.1s: all rules hold
+
+chaos checks: 8/8 passed
+
+CHAOS PASSED: 16 crashes {'worker2': 2, 'api1': 3, 'worker1': 3, 'api2': 1, 'db': 4, 'api3': 2, 'lb': 1}, seed 42

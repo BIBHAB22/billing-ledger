@@ -1,0 +1,15 @@
+customer b1b4cfa7-ddd8-41de-9d61-530456eae708 created while the database is up
+>>> database stopped
+  POST /v1/invoices -> 202 in 0.01s: spooled sp_359ea4b8474389519946b791
+  POST /v1/invoices -> 202 in 0.01s: spooled sp_440c4b9e5b96c4b44f5174a1
+  POST /v1/invoices -> 202 in 0.00s: spooled sp_24155e844b9c21611a8e8855
+  POST /v1/invoices -> 202 in 0.00s: spooled sp_5bd4d89fde94948eb515a862
+  POST /v1/invoices -> 202 in 0.00s: spooled sp_173df6818b3685afa167f44b
+  GET /v1/spool/sp_359ea4b8474389519946b791 -> pending
+>>> database started
+  sp_173df6818b3685afa167f44b -> issued as invoice 2027-000006 after 3.1s
+  sp_24155e844b9c21611a8e8855 -> issued as invoice 2027-000004 after 3.1s
+  sp_359ea4b8474389519946b791 -> issued as invoice 2027-000002 after 3.1s
+  sp_440c4b9e5b96c4b44f5174a1 -> issued as invoice 2027-000003 after 3.1s
+  sp_5bd4d89fde94948eb515a862 -> issued as invoice 2027-000005 after 3.1s
+all spooled invoices issued

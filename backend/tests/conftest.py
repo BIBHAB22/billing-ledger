@@ -7,6 +7,9 @@ import pytest
 BASE_DB = os.environ.get("DB_NAME", "billing")
 os.environ["DB_NAME"] = f"{BASE_DB}_test"     # must happen before app.config is imported
 os.environ.setdefault("PROVIDER_WEBHOOK_SECRET", __import__("secrets").token_hex(16))
+_tmp = __import__("tempfile").mkdtemp(prefix="billing-test-")
+os.environ["ANCHOR_DIR"] = f"{_tmp}/anchors"      # never the real anchor file or spool
+os.environ["SPOOL_DIR"] = f"{_tmp}/spool"
 
 from app.config import conninfo, settings  # noqa: E402
 
@@ -47,3 +50,12 @@ async def tenant(pools, owner):
     tid = uuid.uuid4()
     owner.execute("INSERT INTO tenants (id, name) VALUES (%s, %s)", (tid, f"t-{tid.hex[:6]}"))
     return tid
+
+
+@pytest.fixture(autouse=True)
+def database_considered_up():
+    """A test that simulates an outage must not make the next test spool."""
+    from app import db
+    db._down_until = 0.0
+    yield
+    db._down_until = 0.0
