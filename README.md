@@ -97,6 +97,21 @@ the tenant, the data set and the filters; the browser then downloads `GET /v1/ex
 natively. Any API process can check the link, and the rows are read inside the tenant's own transaction,
 so row-level security applies as everywhere else.
 
+## Assistant
+
+The **Ask** button (or Ctrl+/) opens a chat that answers questions about the signed-in organisation's data,
+with **no AI model and no outside service**: nothing leaves the system and no key is needed. It reads the
+question for what it names (an invoice number like 2026-000123, a customer like cust-000042, a date, an
+account, a period like "last 3 months"), picks the kind of question by its keywords, runs the matching
+queries inside the tenant's own transaction, and fills an answer template. Answers are exact and
+repeatable, and each one ends with follow-up questions to click.
+
+It understands: an overview; who owes the most; billed and collected for the last N months or a named
+month; an account balance on a date; an invoice; a customer; the latest invoices; how many customers and
+invoices; which months are closed; reconciliation; a ledger transaction by seq. Anything else gets that
+list. The code is in `backend/app/services/assistant.py`; adding a kind of question means a keyword set in
+`KINDS` and one answer function.
+
 ## Demos
 
 ```bash

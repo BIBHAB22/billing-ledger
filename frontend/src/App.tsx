@@ -5,6 +5,7 @@ import { api, getKey, setDisplayCurrency, setKey, type Filters } from "./api";
 import { ClosePage } from "./ClosePage";
 import { CustomersPage } from "./CustomersPage";
 import { Dashboard } from "./Dashboard";
+import { Assistant } from "./Assistant";
 import { Icon } from "./Icon";
 import { LedgerPage } from "./LedgerPage";
 import { InvoicesPage } from "./InvoicesPage";
@@ -47,6 +48,15 @@ export function App() {
   const [filters, setFilters] = useState<Filters>({});
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "dark");
   const [search, setSearch] = useState("");
+  const [assistantOpen, setAssistantOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "/") { e.preventDefault(); setAssistantOpen((o) => !o); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -112,6 +122,10 @@ export function App() {
           </form>
           <span className="spacer" />
           {asOf && <button className="pill p-past" onClick={() => setAsOf(null)}>Time view on · back to now</button>}
+          <button className={assistantOpen ? "primary" : ""} onClick={() => setAssistantOpen(!assistantOpen)}
+                  aria-expanded={assistantOpen} title="Ask about your data (Ctrl+/)">
+            <Icon name="chat" size={16} /> Ask
+          </button>
           <button className="iconbtn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
                   aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
             <Icon name={theme === "dark" ? "sun" : "moon"} />
@@ -130,6 +144,7 @@ export function App() {
                                                         showInLedger={showInLedger} />}
         </main>
       </div>
+      {assistantOpen && <Assistant onClose={() => setAssistantOpen(false)} />}
     </div>
   );
 }
