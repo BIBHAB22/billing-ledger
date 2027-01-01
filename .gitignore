@@ -8,3 +8,4 @@ dist/
 .env
 results/raw/
 spool/
+*.tsbuildinfo
