@@ -146,7 +146,7 @@ export function ClosePage({ runId, openRun }: { runId: string | null; openRun: (
         {error && <div className="error">{error}</div>}
       </section>
       {runId && <LiveRun runId={runId} onDone={refresh} />}
-      <section className="card">
+      <section className="card grow">
         <h2>Recent closes</h2>
         <table className="lines">
           <thead><tr><th>Month</th><th>Status</th><th>Progress</th><th>Started</th><th>Finished</th><th /></tr></thead>

@@ -394,3 +394,70 @@ button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .pager-jump input { width: 60px; text-align: center; padding: 4px; }
 .pager-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pager-meta select { padding: 3px 6px; font-size: 12px; }
+
+/* ---------------------------------------------------------------------------
+   No page scrolls. The window is fixed; each page fills exactly the space it
+   is given, and anything longer scrolls inside its own panel (the ledger
+   grid, customer list and profile, tables). Later rules here win.
+   ------------------------------------------------------------------------- */
+main { overflow: hidden; }
+.dash, .ledger, .payments, .close { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pagehead { flex: none; margin-bottom: 12px; }
+.pagehead h1 { font-size: 20px; }
+.card.grow { flex: 1; min-height: 0; overflow: auto; margin-bottom: 0; }
+.scroll-area { flex: 1; min-height: 0; overflow: auto; }
+
+/* Overview: one compact row of figures, then the chart fills what is left. */
+.dash .kpis { flex: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.dash .kpi { padding: 12px 14px; gap: 2px; }
+.dash .kvalue { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash .knote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash .spark { width: 80px; height: 28px; }
+.dashgrid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.chartcard { grid-row: auto; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.chartwrap.fill { flex: 1; min-height: 0; position: relative; }
+.chartwrap.fill svg.area { position: absolute; inset: 0; width: 100%; height: 100%; }
+.chartcard > p { flex: none; margin: 8px 0 0; }
+.dash-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.dash-side .card { flex: none; padding: 12px 16px; }
+.dash-side .recent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dash-side .recent .activity { flex: 1; min-height: 0; overflow: auto; }
+.dash-side .actions button { padding: 8px; }
+.dash-side .meter { margin: 4px 0 8px; }
+.dash-side .facts { margin: 6px 0; }
+
+/* Ledger: the grid takes the rest and scrolls itself (it already does). */
+.split { min-height: 0; }
+
+/* Customers: list and profile each scroll inside; the page does not. */
+.customers { flex: 1; min-height: 0; align-items: stretch; }
+.clist { height: auto; min-height: 0; position: static; }
+.profile { min-height: 0; overflow: auto; padding-right: 4px; }
+.customers > .empty-state { margin: 0; }
+
+/* Sign-in fits the window too. */
+.signin-page { height: 100vh; min-height: 0; overflow: hidden; }
+.signin-right { overflow: hidden; }
+
+@media (max-width: 1100px) {
+  .dashgrid { grid-template-columns: minmax(0, 1fr) 280px; }
+  .dash .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .profile-grid { grid-template-columns: 1fr; }
+}
+/* Right column of the overview, compact enough for a 768px-high window. */
+.dash-side { overflow: auto; }
+.dash-side .recent { min-height: 170px; }
+.dash-side h2 { margin-bottom: 6px; font-size: 14px; }
+.dash-side .activity li { padding: 6px 0; }
+.dash-side .actions { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.dash-side .actions button { padding: 8px 2px; font-size: 11.5px; gap: 4px; border-radius: 10px; }
+.dash-side .facts { font-size: 13px; gap: 2px 12px; }
+.dash-side .card > p.small { margin: 4px 0 0; }
+.quick { display: flex; gap: 8px; flex-wrap: wrap; }
+.quick button { background: var(--card); padding: 7px 12px; border-radius: 10px; }
+.quick button svg { color: var(--accent-text); }
+.dash-side .activity strong, .dash-side .activity .what > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dash-side .recent { min-height: 0; }
+@media (max-width: 1100px) { .dashgrid { grid-template-columns: minmax(0, 1fr) 300px; } }
+/* Cards in the scrolling profile keep their natural height (the panel scrolls, cards don't shrink). */
+.profile > * { flex: none; }

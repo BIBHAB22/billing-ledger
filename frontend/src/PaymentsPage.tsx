@@ -92,7 +92,7 @@ export function PaymentsPage() {
               {total === 0 && <li className="muted">No payments yet for this tenant.</li>}
             </ul>
           </section>
-          <section className="card">
+          <section className="card grow">
             <h2>Differences</h2>
             {r.differences.length === 0
               ? <p className="ok"><Icon name="shield" size={16} /> Every payment matches the provider.</p>

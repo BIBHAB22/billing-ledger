@@ -28,22 +28,28 @@ export function Sparkline({ values, label }: { values: number[]; label: string }
 const MONTH = new Intl.DateTimeFormat(undefined, { month: "short", year: "2-digit", timeZone: "UTC" });
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 
-export function AreaChart({ months, values, currency }: { months: string[]; values: number[]; currency: string }) {
+export function AreaChart({ months, values, currency, fill = false }: {
+  months: string[]; values: number[]; currency: string; fill?: boolean;
+}) {
   const id = useId();
   const box = useRef<SVGSVGElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   // Draw at the real width, so text stays 11px whatever the card's size.
+  // With fill, the chart takes the height its container gives it (a page
+  // that must not scroll); otherwise a fixed height.
   const [W, setW] = useState(720);
+  const [FH, setFH] = useState(240);
   useLayoutEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setW(Math.max(280, Math.round(el.clientWidth))));
+    const measure = () => { setW(Math.max(280, Math.round(el.clientWidth))); setFH(Math.max(140, Math.round(el.clientHeight))); };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setW(Math.max(280, Math.round(el.clientWidth)));
+    measure();
     return () => ro.disconnect();
   }, []);
-  const H = W < 520 ? 200 : 240, L = 48, R = 14, T = 12, B = 28;
+  const H = fill ? FH : W < 520 ? 200 : 240, L = 48, R = 14, T = 12, B = 28;
   const max = useMemo(() => niceMax(Math.max(...values, 1)), [values]);
   const x = (i: number) => L + (i / Math.max(values.length - 1, 1)) * (W - L - R);
   const y = (v: number) => T + (1 - v / max) * (H - T - B);
@@ -58,7 +64,7 @@ export function AreaChart({ months, values, currency }: { months: string[]; valu
   };
 
   return (
-    <div className="chartwrap" ref={wrap}>
+    <div className={"chartwrap" + (fill ? " fill" : "")} ref={wrap}>
       <svg ref={box} viewBox={`0 0 ${W} ${H}`} className="area" role="img"
            aria-label={`Revenue by month, ${months.length} months`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
         <defs>

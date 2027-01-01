@@ -46,24 +46,30 @@ export function Dashboard({ tenantName, go }: { tenantName: string; go: (hash: s
 
   return (
     <div className="dash">
-      <header className="pagehead">
+      <header className="pagehead row between">
         <div>
           <h1>Overview</h1>
           <p className="muted">{tenantName} · figures from the ledger, as recorded now</p>
         </div>
+        <nav className="quick" aria-label="Quick actions">
+          <button onClick={() => go("#/close")}><Icon name="close" size={16} /> Close month</button>
+          <button onClick={() => go("#/payments")}><Icon name="payments" size={16} /> Reconcile</button>
+          <button onClick={() => go("#/ledger")}><Icon name="ledger" size={16} /> Ledger</button>
+          <button onClick={() => go("#/customers")}><Icon name="customers" size={16} /> Customers</button>
+        </nav>
       </header>
 
       <section className="kpis" aria-label="Key figures">
-        <Kpi icon="payments" tone="violet" label="Cash received" value={`${money(d.balances.cash)} ${cur}`}
+        <Kpi icon="payments" tone="violet" label={`Cash received · ${cur}`} value={money(d.balances.cash)}
              series={cut(cash)} change={delta(cash[lastFull], cash[lastFull - 1])}
              note={`${MONTH_LONG.format(new Date(d.months[lastFull]))}: ${money(cash[lastFull])}`} />
-        <Kpi icon="invoice" tone="teal" label="Revenue billed" value={`${money(d.balances.revenue)} ${cur}`}
+        <Kpi icon="invoice" tone="teal" label={`Revenue billed · ${cur}`} value={money(d.balances.revenue)}
              series={cut(rev)} change={delta(rev[lastFull], rev[lastFull - 1])}
              note={`${MONTH_LONG.format(new Date(d.months[lastFull]))}: ${money(rev[lastFull])}`} />
         <Kpi icon="ledger" tone="blue" label="Invoices posted" value={inv[lastFull].toLocaleString()}
              series={cut(inv)} change={delta(inv[lastFull], inv[lastFull - 1])}
              note={`in ${MONTH_LONG.format(new Date(d.months[lastFull]))}`} />
-        <Kpi icon="clock" tone="amber" label="Receivable outstanding" value={`${money(d.balances.receivable)} ${cur}`}
+        <Kpi icon="clock" tone="amber" label={`Receivable · ${cur}`} value={money(d.balances.receivable)}
              series={cut(rev.map((r, i) => r - cash[i]))} change={null}
              note={`${(collected * 100).toFixed(1)}% of everything billed is collected`} />
       </section>
@@ -81,7 +87,7 @@ export function Dashboard({ tenantName, go }: { tenantName: string; go: (hash: s
             </div>
           </header>
           {showTable ? (
-            <table className="lines">
+            <div className="scroll-area"><table className="lines">
               <thead><tr><th>Month</th><th className="num">Revenue</th><th className="num">Cash received</th><th className="num">Invoices</th></tr></thead>
               <tbody>
                 {d.months.slice(-range).map((m, i) => {
@@ -90,13 +96,14 @@ export function Dashboard({ tenantName, go }: { tenantName: string; go: (hash: s
                     <td className="num">{money(cash[k])}</td><td className="num">{inv[k].toLocaleString()}</td></tr>;
                 })}
               </tbody>
-            </table>
-          ) : <AreaChart months={chartMonths} values={cut(rev)} currency={cur} />}
+            </table></div>
+          ) : <AreaChart months={chartMonths} values={cut(rev)} currency={cur} fill />}
           <p className="muted small">Revenue by the month it is effective, up to the last complete month
             ({MONTH_LONG.format(new Date(d.months[lastFull]))}). So far in {MONTH_LONG.format(new Date(d.months[last]))}: {money(rev[last])}.</p>
         </section>
 
-        <section className="card" aria-label="Recent transactions">
+        <div className="dash-side">
+        <section className="card recent" aria-label="Recent transactions">
           <header className="row between">
             <h2>Recent transactions</h2>
             <button className="link" onClick={() => go("#/ledger")}>View all <Icon name="arrow" size={14} /></button>
@@ -133,15 +140,7 @@ export function Dashboard({ tenantName, go }: { tenantName: string; go: (hash: s
           )}
         </section>
 
-        <section className="card" aria-label="Quick actions">
-          <h2><Icon name="bolt" size={16} /> Quick actions</h2>
-          <div className="actions">
-            <button onClick={() => go("#/close")}><Icon name="close" /><span>Close a month</span></button>
-            <button onClick={() => go("#/payments")}><Icon name="payments" /><span>Reconcile payments</span></button>
-            <button onClick={() => go("#/ledger")}><Icon name="ledger" /><span>Explore ledger</span></button>
-            <button onClick={() => go("#/customers")}><Icon name="customers" /><span>Find a customer</span></button>
-          </div>
-        </section>
+        </div>
       </div>
     </div>
   );
