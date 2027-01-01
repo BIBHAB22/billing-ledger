@@ -111,6 +111,23 @@ and read-only except for the job table.
   removing the newest transactions and rewinding the head, or rewriting a
   tail with valid hashes, is invisible from inside the database. Entries
   newer than the last anchor are not covered; the file is on the same host.
+- **The interface signs in with the tenant's API key; there are no user
+  accounts.** The brief asks that clients never see each other's data and
+  never mentions users, logins or roles, so isolation is per tenant (the key
+  decides the tenant, row-level security enforces it). Given up: individual
+  identity (the notes editor asks for a name), roles, and revocation per
+  person; the key sits in the browser's localStorage. A real product would add
+  sign-in for people (SSO or email), roles and HttpOnly session cookies, and
+  keep API keys for machine clients (SCALE.md).
+- **Ledger explorer: pages by default, continuous scrolling kept.** The brief
+  asks for smooth scrolling over a million entries; people also want page
+  numbers. Because transaction numbers are gapless, both are cheap: row i is
+  transaction i, so a page or a scroll position is one range read. Filtered
+  views page forward from cursors and show "more after" instead of a total,
+  because counting every match would scan the whole ledger.
+- **Invoices are paged by invoice number.** Numbers are gapless per financial
+  year, so a page position maps straight to (year, number): any of 28,000+
+  pages is one index range, not an OFFSET scan.
 - **Currency: Indian rupees (INR) by default.** The brief names no currency.
   Each tenant has its own currency, fixed once it has issued invoices (they
   are append-only and record their currency); new tenants default to INR and

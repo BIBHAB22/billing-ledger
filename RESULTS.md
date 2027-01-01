@@ -3,6 +3,12 @@
 Everything here was measured with `make seed SIZE=large` then `make load`. The
 raw output of every run quoted here is in [`results/`](results/).
 
+These measurements were taken on 2027-01-01 with the seed's tenants labelled
+in USD, EUR and GBP. The project later switched to Indian rupees (DECISIONS.md);
+the seed writes the same amounts in the same order, so only the currency label
+changed. After re-seeding from scratch in INR (9.95M entries, 2.6M invoices),
+`make verify` passed every rule in 142 s.
+
 ## Hardware
 
 | | |
@@ -209,3 +215,26 @@ with its indexes is 2.7 GB; the whole database 7.0 GB against 1 GB of
 **Variance.** The full `make load` run, right after `make verify` had read all
 10M entries and pushed the indexes out of memory, measured p95 147 ms for
 the same scenario ([raw](results/load-full.txt)). Still under the target.
+
+## Other bottlenecks found while building the interface
+
+**Reconciliation scanned the whole ledger: 5 s -> 0.13 s.** To find which
+payments were already posted, reconciliation selected every transaction of
+kind `payment` for the tenant. There is no index on `kind`, so for Northwind
+it read all 2.7M transactions, even though Northwind has no card payments.
+Measured through the API: about 5 s per reconciliation. Fix: look the
+postings up by their idempotency keys (`payment:<id>`), which have a unique
+index per tenant: 0.13 s (`17716b8`).
+
+**Invoice pages at any depth: 50-100 ms.** Paging 1.43M invoices with OFFSET
+would read and discard every earlier row on deep pages. Because invoice
+numbers are gapless per financial year, the position of an invoice in the
+list is computable from the yearly counters, so every page is an index range
+on (tenant, year, number). Measured through the API, 50 per page:
+
+| Page | Time |
+|---|---|
+| 1 | 98 ms |
+| 14,000 | 63 ms |
+| 28,673 (last) | 47 ms |
+
