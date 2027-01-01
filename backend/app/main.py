@@ -373,9 +373,17 @@ async def provider_webhook(request: Request):
 
 @app.get("/v1/reconciliation")
 async def get_reconciliation(tenant: TenantDep):
+    import httpx
+
     from .services import reconcile
-    from .services.provider_client import get_client
-    return await reconcile.reconcile(tenant.id, get_client())
+    from .services.provider_client import ProviderError, get_client
+    try:
+        return await reconcile.reconcile(tenant.id, get_client())
+    except (ProviderError, httpx.HTTPError) as e:
+        # Reconciling needs the provider's side; without it there is nothing to compare.
+        return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={
+            "error": "provider_unavailable",
+            "detail": f"The payment provider cannot be reached, so there is nothing to reconcile against: {e}"})
 
 
 # --- UI: ledger explorer ---------------------------------------------------

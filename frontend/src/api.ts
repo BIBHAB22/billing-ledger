@@ -29,7 +29,14 @@ export async function api<T>(path: string, init: RequestInit & { params?: Record
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json", ...(rest.headers ?? {}) },
   });
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  let body: any = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    // Not JSON (a proxy page, or a crash answered as plain text): keep the words.
+    body = { detail: `${res.status} ${res.statusText || ""}: ${text.slice(0, 200)}`.trim() };
+    if (res.ok) throw new ApiError(res.status, body);
+  }
   if (!res.ok) throw new ApiError(res.status, body);
   return body as T;
 }

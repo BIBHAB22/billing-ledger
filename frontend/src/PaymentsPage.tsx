@@ -1,7 +1,7 @@
 // Payments: our records reconciled with the provider's (GET /v1/reconciliation).
 // Every difference comes with the system's own explanation and next action.
 import { useEffect, useState } from "react";
-import { api, money, shortId } from "./api";
+import { api, ApiError, money, shortId } from "./api";
 import { Icon } from "./Icon";
 
 interface Item {
@@ -21,11 +21,16 @@ interface Report { summary: Record<string, number>; errors: number; pending: num
 
 export function PaymentsPage() {
   const [r, setR] = useState<Report | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ provider: boolean; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const load = () => {
     setLoading(true);
-    api<Report>("/v1/reconciliation").then(setR, (e) => setError(String(e))).finally(() => setLoading(false));
+    setError(null);
+    api<Report>("/v1/reconciliation").then(setR, (e) => {
+      setR(null);
+      setError({ provider: e instanceof ApiError && e.body?.error === "provider_unavailable",
+                 text: e instanceof Error ? e.message : String(e) });
+    }).finally(() => setLoading(false));
   };
   useEffect(load, []);
 
@@ -39,7 +44,19 @@ export function PaymentsPage() {
         </div>
         <button onClick={load} disabled={loading}>{loading ? "Reconciling…" : "Reconcile again"}</button>
       </header>
-      {error && <div className="error">{error}</div>}
+      {error && (
+        <section className="card danger-zone" role="alert">
+          <h2><Icon name="bolt" size={16} /> {error.provider ? "The payment provider can't be reached" : "Reconciliation failed"}</h2>
+          <p>{error.provider
+            ? "Reconciling compares our payments with the provider's records, so it needs the provider running. Payments already recorded are safe; this only affects the comparison."
+            : error.text}</p>
+          {error.provider && (
+            <p className="muted small">Running the backend yourself? Start the simulated provider with <code>make dev-provider</code>.
+              With Docker (<code>make up</code>) it starts automatically.</p>
+          )}
+          <button onClick={load} disabled={loading}>{loading ? "Trying…" : "Try again"}</button>
+        </section>
+      )}
       {r && (
         <>
           <section className="kpis">

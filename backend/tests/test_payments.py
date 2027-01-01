@@ -190,3 +190,13 @@ async def test_reconciliation_explains_every_difference(client, pclient, prov, t
     await submit(tenant, in_flight["id"], pclient)                              # the job catches up
     rec = await reconcile(tenant, pclient)
     assert rec["summary"].get("awaiting_provider_answer") is None
+
+
+async def test_reconciliation_says_so_when_the_provider_is_down(client):
+    from app.services.provider_client import ProviderClient, set_client
+    set_client(ProviderClient("http://127.0.0.1:9", 1))        # nothing listens on port 9
+    try:
+        r = await client.get("/v1/reconciliation")
+        assert r.status_code == 503 and r.json()["error"] == "provider_unavailable"
+    finally:
+        set_client(None)
