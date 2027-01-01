@@ -1,0 +1,105 @@
+"""Read side for the UI's ledger explorer.
+
+Transactions are numbered 1..N per tenant with no gaps (the hash chain needs
+it), so the explorer's row i is transaction i: any position among millions is
+one primary-key range read, which is what makes a scrollbar over the whole
+ledger possible. recorded_at only grows with seq within a tenant (ledger.post
+stamps it under the head lock), so "what was known at T" is simply "seq up
+to the last transaction recorded by T", found by binary search.
+
+Filtered views cannot map row to seq, so they page forward with a cursor. Each
+request scans a bounded window of seqs, so a filter that matches rarely still
+answers quickly; the client asks again from `next_seq`.
+"""
+from datetime import date, datetime
+
+from psycopg import AsyncConnection
+
+PAGE_MAX = 500
+SCAN_WINDOW = 50_000
+
+ENTRIES = """(SELECT json_agg(json_build_array(a.code, a.customer_id, e.amount::text) ORDER BY e.line_no)
+                FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
+               WHERE e.tenant_id = t.tenant_id AND e.txn_seq = t.seq)"""
+COLUMNS = f"""t.seq, t.kind, t.effective_date, t.recorded_at, t.ref_type, t.ref_id, t.memo,
+              encode(t.hash, 'hex') AS hash, {ENTRIES} AS entries"""
+
+
+async def head(conn: AsyncConnection, tenant_id) -> int:
+    row = await (await conn.execute("SELECT seq FROM ledger_heads WHERE tenant_id = %s", (tenant_id,))).fetchone()
+    return row["seq"] if row else 0
+
+
+async def seq_known_at(conn: AsyncConnection, tenant_id, as_of: datetime, top: int) -> int:
+    """Largest seq recorded at or before as_of (0 if none): ~22 primary-key reads at 3M transactions."""
+    lo, hi = 0, top
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        row = await (await conn.execute(
+            "SELECT recorded_at <= %s AS known FROM ledger_transactions WHERE tenant_id = %s AND seq = %s",
+            (as_of, tenant_id, mid))).fetchone()
+        if row and row["known"]:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+async def summary(conn: AsyncConnection, tenant_id, as_of: datetime | None) -> dict:
+    top = await head(conn, tenant_id)
+    visible = await seq_known_at(conn, tenant_id, as_of, top) if as_of else top
+    ends = await (await conn.execute(
+        "SELECT seq, recorded_at FROM ledger_transactions WHERE tenant_id = %s AND seq IN (1, %s)",
+        (tenant_id, top))).fetchall()
+    times = {r["seq"]: r["recorded_at"] for r in ends}
+    return {"head_seq": top, "visible_seq": visible, "as_of": as_of,
+            "first_recorded_at": times.get(1), "last_recorded_at": times.get(top)}
+
+
+async def transactions(conn: AsyncConnection, tenant_id, *, from_seq: int, limit: int, upto_seq: int,
+                       kind: str | None = None, account: str | None = None, customer_id: str | None = None,
+                       eff_from: date | None = None, eff_to: date | None = None) -> dict:
+    limit = max(1, min(limit, PAGE_MAX))
+    from_seq = max(from_seq, 1)
+    filtered = any(v is not None for v in (kind, account, customer_id, eff_from, eff_to))
+    if not filtered:                                    # random access: row i is seq i
+        rows = await (await conn.execute(
+            f"""SELECT {COLUMNS} FROM ledger_transactions t
+                 WHERE t.tenant_id = %s AND t.seq BETWEEN %s AND %s ORDER BY t.seq""",
+            (tenant_id, from_seq, min(from_seq + limit - 1, upto_seq)))).fetchall()
+        return {"rows": rows, "next_seq": from_seq + len(rows) if rows else None, "done": False}
+
+    where, args = ["t.tenant_id = %s", "t.seq >= %s", "t.seq <= %s"], [tenant_id, from_seq, upto_seq]
+    if customer_id is not None:
+        # A customer's transactions are the entries on their accounts: an index
+        # lookup, no scan of the tenant's ledger.
+        where.append("""t.seq IN (SELECT e.txn_seq FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
+                                  WHERE a.tenant_id = %s AND a.customer_id = %s)""")
+        args += [tenant_id, customer_id]
+        window_end = upto_seq
+    else:
+        window_end = min(upto_seq, from_seq + SCAN_WINDOW - 1)
+        where.append("t.seq <= %s")
+        args.append(window_end)
+    if kind is not None:
+        where.append("t.kind = %s")
+        args.append(kind)
+    if eff_from is not None:
+        where.append("t.effective_date >= %s")
+        args.append(eff_from)
+    if eff_to is not None:
+        where.append("t.effective_date <= %s")
+        args.append(eff_to)
+    if account is not None:
+        where.append("""EXISTS (SELECT 1 FROM ledger_entries e JOIN accounts a ON a.id = e.account_id
+                                 WHERE e.tenant_id = t.tenant_id AND e.txn_seq = t.seq AND a.code = %s)""")
+        args.append(account)
+    rows = await (await conn.execute(
+        f"SELECT {COLUMNS} FROM ledger_transactions t WHERE {' AND '.join(where)} ORDER BY t.seq LIMIT %s",
+        (*args, limit))).fetchall()
+    if len(rows) == limit:
+        next_seq = rows[-1]["seq"] + 1
+    else:
+        next_seq = window_end + 1                       # nothing more in this window: continue after it
+    done = next_seq > upto_seq
+    return {"rows": rows, "next_seq": None if done else next_seq, "done": done, "scanned_to": min(next_seq - 1, upto_seq)}
