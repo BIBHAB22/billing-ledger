@@ -21,16 +21,21 @@ interface Report { summary: Record<string, number>; errors: number; pending: num
 
 export function PaymentsPage() {
   const [r, setR] = useState<Report | null>(null);
-  const [error, setError] = useState<{ provider: boolean; text: string } | null>(null);
+  const [error, setError] = useState<{ provider: boolean; text: string; ours: Record<string, number> | null } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [checked, setChecked] = useState<Date | null>(null);
   const load = () => {
     setLoading(true);
-    setError(null);
-    api<Report>("/v1/reconciliation").then(setR, (e) => {
+    // Keep the previous result on screen while retrying; only the outcome replaces it.
+    api<Report>("/v1/reconciliation").then((rep) => { setR(rep); setError(null); }, (e) => {
       setR(null);
       setError({ provider: e instanceof ApiError && e.body?.error === "provider_unavailable",
-                 text: e instanceof Error ? e.message : String(e) });
-    }).finally(() => setLoading(false));
+                 text: e instanceof Error ? e.message : String(e),
+                 ours: e instanceof ApiError ? e.body?.ours ?? null : null });
+    }).finally(() => {
+      setLoading(false);
+      setChecked(new Date());
+    });
   };
   useEffect(load, []);
 
@@ -54,11 +59,24 @@ export function PaymentsPage() {
             <p className="muted small">Running the backend yourself? Start the simulated provider with <code>make dev-provider</code>.
               With Docker (<code>make up</code>) it starts automatically.</p>
           )}
-          <button onClick={load} disabled={loading}>{loading ? "Trying…" : "Try again"}</button>
+          {error.ours && (
+            <div className="ours">
+              <strong>Our side meanwhile:</strong>{" "}
+              {Object.keys(error.ours).length === 0 ? "no payments recorded for this organisation."
+                : Object.entries(error.ours).map(([k, n]) => `${n.toLocaleString()} ${k}`).join(" · ")}
+            </div>
+          )}
+          <div className="row">
+            <button onClick={load} disabled={loading}>{loading ? "Trying…" : "Try again"}</button>
+            {checked && !loading && (
+              <span className="muted small">Still unreachable · last checked {checked.toLocaleTimeString()}</span>
+            )}
+          </div>
         </section>
       )}
       {r && (
         <>
+          {checked && <p className="muted small">Reconciled at {checked.toLocaleTimeString()}.</p>}
           <section className="kpis">
             <Tile icon="payments" label="Payments checked" value={total.toLocaleString()} tone="violet" />
             <Tile icon="shield" label="Matched" value={(r.summary.matched ?? 0) + (r.summary.matched_retried ?? 0)} tone="teal" />

@@ -382,3 +382,4 @@ button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   .clist { position: static; }
   .clist ul { max-height: 260px; }
 }
+.ours { background: var(--card-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; }

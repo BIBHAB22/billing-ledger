@@ -380,9 +380,13 @@ async def get_reconciliation(tenant: TenantDep):
     try:
         return await reconcile.reconcile(tenant.id, get_client())
     except (ProviderError, httpx.HTTPError) as e:
-        # Reconciling needs the provider's side; without it there is nothing to compare.
+        # Reconciling needs the provider's side; without it there is nothing to
+        # compare. Our own side is still worth showing.
+        async with db.tenant_tx(tenant.id) as conn:
+            ours = {r["status"]: r["n"] for r in await (await conn.execute(
+                "SELECT status, count(*) AS n FROM payments GROUP BY status")).fetchall()}
         return JSONResponse(status_code=503, headers={"Retry-After": "5"}, content={
-            "error": "provider_unavailable",
+            "error": "provider_unavailable", "ours": ours,
             "detail": f"The payment provider cannot be reached, so there is nothing to reconcile against: {e}"})
 
 

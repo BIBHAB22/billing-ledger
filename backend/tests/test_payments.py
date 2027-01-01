@@ -198,5 +198,6 @@ async def test_reconciliation_says_so_when_the_provider_is_down(client):
     try:
         r = await client.get("/v1/reconciliation")
         assert r.status_code == 503 and r.json()["error"] == "provider_unavailable"
+        assert r.json()["ours"] == {}                          # our side still reported (no payments here)
     finally:
         set_client(None)
