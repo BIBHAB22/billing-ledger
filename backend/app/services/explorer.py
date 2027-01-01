@@ -103,3 +103,76 @@ async def transactions(conn: AsyncConnection, tenant_id, *, from_seq: int, limit
         next_seq = window_end + 1                       # nothing more in this window: continue after it
     done = next_seq > upto_seq
     return {"rows": rows, "next_seq": None if done else next_seq, "done": done, "scanned_to": min(next_seq - 1, upto_seq)}
+
+
+# --------------------------------------------------------------------------
+# Dashboard figures
+# --------------------------------------------------------------------------
+def _month_add(d: date, n: int) -> date:
+    m = d.year * 12 + d.month - 1 + n
+    return date(m // 12, m % 12 + 1, 1)
+
+
+async def dashboard(conn: AsyncConnection, tenant_id, months: int = 12) -> dict:
+    """Monthly revenue, cash received and invoice postings, plus balances.
+
+    Built from the sealed monthly rollups and, for the months not sealed yet,
+    the entries recorded since (about a month at most), so it costs the same
+    at 10M entries as at 10k. Only tenant-wide accounts are rolled up; the
+    receivable across all customers follows from double entry: the customer
+    AR accounts sum to minus everything else, because every transaction sums
+    to zero.
+    """
+    from datetime import timezone
+    accts = {r["id"]: r["code"] for r in await (await conn.execute(
+        "SELECT id, code FROM accounts WHERE tenant_id = %s AND customer_id IS NULL", (tenant_id,))).fetchall()}
+    if not accts:
+        return {"months": [], "series": {}, "balances": {}, "currency": None}
+    sealed = (await (await conn.execute(
+        "SELECT max(recorded_month) AS m FROM ledger_rollup_months WHERE tenant_id = %s", (tenant_id,))).fetchone())["m"]
+    bound = _month_add(sealed, 1) if sealed else None
+    per: dict[tuple[str, date], list] = {}
+
+    def add(code: str, month: date, amount, entries: int) -> None:
+        cell = per.setdefault((code, month), [0, 0])
+        cell[0] += amount
+        cell[1] += entries
+
+    if bound:
+        for r in await (await conn.execute(
+                """SELECT account_id, effective_month AS m, sum(amount) AS a, sum(entries) AS n FROM ledger_rollups
+                    WHERE tenant_id = %s AND recorded_month < %s GROUP BY 1, 2""", (tenant_id, bound))).fetchall():
+            add(accts[r["account_id"]], r["m"], r["a"], r["n"])
+    since = datetime.combine(bound, datetime.min.time(), timezone.utc) if bound else datetime.min.replace(tzinfo=timezone.utc)
+    for r in await (await conn.execute(
+            """SELECT account_id, date_trunc('month', effective_date)::date AS m, sum(amount) AS a, count(*) AS n
+                 FROM ledger_entries WHERE account_id = ANY(%s) AND recorded_at >= %s GROUP BY 1, 2""",
+            (list(accts), since))).fetchall():
+        add(accts[r["account_id"]], r["m"], r["a"], r["n"])
+
+    now = (await (await conn.execute("SELECT now() AS t")).fetchone())["t"]
+    this_month = now.astimezone(timezone.utc).date().replace(day=1)
+    window = [_month_add(this_month, i - months + 1) for i in range(months)]
+    series = {
+        "revenue": [str(-per.get(("REVENUE", m), [0, 0])[0]) for m in window],
+        "cash_in": [str(per.get(("CASH", m), [0, 0])[0]) for m in window],
+        "invoices": [per.get(("REVENUE", m), [0, 0])[1] for m in window],
+    }
+    totals: dict[str, float] = {}
+    for (code, _), (amount, _) in per.items():
+        totals[code] = totals.get(code, 0) + amount
+    revenue_total = -totals.get("REVENUE", 0)
+    cash_total = totals.get("CASH", 0)
+    receivable = -sum(totals.values())
+    tenant = await (await conn.execute("SELECT name, currency FROM tenants")).fetchone()
+    last_close = await (await conn.execute(
+        "SELECT id, month, status, customers_done, customers_total, finished_at FROM close_runs "
+        "ORDER BY started_at DESC LIMIT 1")).fetchone()
+    return {
+        "currency": tenant["currency"].strip() if tenant else None,
+        "months": [m.isoformat() for m in window],
+        "series": series,
+        "balances": {"cash": str(cash_total), "revenue": str(revenue_total), "receivable": str(receivable)},
+        "sealed_through": sealed.isoformat() if sealed else None,
+        "last_close": last_close,
+    }

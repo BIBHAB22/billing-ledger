@@ -387,6 +387,13 @@ async def get_tenant(tenant: TenantDep):
 
 
 
+@app.get("/v1/dashboard")
+async def get_dashboard(tenant: TenantDep, months: int = 12):
+    from .services import explorer
+    async with db.tenant_tx(tenant.id) as conn:
+        return await explorer.dashboard(conn, tenant.id, max(1, min(months, 36)))
+
+
 @app.get("/v1/ledger/summary")
 async def ledger_summary(tenant: TenantDep, as_of: datetime | None = None):
     """Size of the ledger, and how much of it was known at `as_of` (time view)."""

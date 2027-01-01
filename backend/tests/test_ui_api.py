@@ -87,3 +87,16 @@ async def test_close_progress_stream_ends_with_final_state(client, tenant, owner
     assert data[-1]["status"] == "done" and data[-1]["customers_done"] == 3
     listed = (await client.get("/v1/close-runs")).json()["runs"]
     assert listed[0]["id"] == str(run_id)
+
+
+async def test_dashboard_adds_up_without_scanning(client, tenant, owner):
+    from app.services import rollups
+    cust = str(uuid4())
+    await post(tenant, "inv1", cust=cust, amount="100.00")            # invoice: AR +100 / REVENUE -100
+    async with tenant_tx(tenant) as conn:
+        await ledger.post(conn, tenant, idempotency_key="rcpt1", kind="receipt", effective_date=date.today(),
+                          postings=[Posting("CASH", None, Decimal("60.00")), Posting("AR", cust, Decimal("-60.00"))])
+    await rollups.seal(tenant)                                         # nothing to seal yet: all this month
+    d = (await client.get("/v1/dashboard", params={"months": 3})).json()
+    assert d["balances"] == {"cash": "60.00", "revenue": "100.00", "receivable": "40.00"}
+    assert len(d["months"]) == 3 and d["series"]["cash_in"][-1] == "60.00"
