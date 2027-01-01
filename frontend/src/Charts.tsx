@@ -1,7 +1,7 @@
 // Hand-written SVG charts: a sparkline for stat tiles, and a monthly area chart
 // with a crosshair tooltip. One series each, so no legend; the series colour
 // (--series) was checked for contrast on both themes' surfaces.
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { money } from "./api";
 
 export function Sparkline({ values, label }: { values: number[]; label: string }) {
@@ -31,8 +31,19 @@ const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumF
 export function AreaChart({ months, values, currency }: { months: string[]; values: number[]; currency: string }) {
   const id = useId();
   const box = useRef<SVGSVGElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const W = 720, H = 240, L = 48, R = 12, T = 12, B = 28;
+  // Draw at the real width, so text stays 11px whatever the card's size.
+  const [W, setW] = useState(720);
+  useLayoutEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(Math.max(280, Math.round(el.clientWidth))));
+    ro.observe(el);
+    setW(Math.max(280, Math.round(el.clientWidth)));
+    return () => ro.disconnect();
+  }, []);
+  const H = W < 520 ? 200 : 240, L = 48, R = 14, T = 12, B = 28;
   const max = useMemo(() => niceMax(Math.max(...values, 1)), [values]);
   const x = (i: number) => L + (i / Math.max(values.length - 1, 1)) * (W - L - R);
   const y = (v: number) => T + (1 - v / max) * (H - T - B);
@@ -47,7 +58,7 @@ export function AreaChart({ months, values, currency }: { months: string[]; valu
   };
 
   return (
-    <div className="chartwrap">
+    <div className="chartwrap" ref={wrap}>
       <svg ref={box} viewBox={`0 0 ${W} ${H}`} className="area" role="img"
            aria-label={`Revenue by month, ${months.length} months`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
         <defs>
@@ -62,7 +73,7 @@ export function AreaChart({ months, values, currency }: { months: string[]; valu
             <text x={L - 8} y={y(t) + 4} textAnchor="end" className="tick">{compact.format(t)}</text>
           </g>
         ))}
-        {months.map((m, i) => (i % Math.ceil(months.length / 8) === 0 || i === months.length - 1) && (
+        {months.map((m, i) => labelAt(i, months.length, W) && (
           <text key={m} x={x(i)} y={H - 8} className="tick"
                 textAnchor={i === 0 ? "start" : i === months.length - 1 ? "end" : "middle"}>{MONTH.format(new Date(m))}</text>
         ))}
@@ -83,6 +94,14 @@ export function AreaChart({ months, values, currency }: { months: string[]; valu
       )}
     </div>
   );
+}
+
+// Month labels about 70px apart; the last month is always labelled, and the
+// regular label before it is dropped if it would sit too close.
+function labelAt(i: number, n: number, width: number): boolean {
+  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(width / 70))));
+  if (i === n - 1) return true;
+  return i % step === 0 && n - 1 - i >= step * 0.75;
 }
 
 function niceMax(v: number): number {
