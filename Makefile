@@ -19,7 +19,8 @@ up: env frontend ## Start the whole system from a clean checkout
 
 frontend:
 	@if [ -f frontend/package.json ]; then \
-	  docker run --rm -v "$$PWD/frontend:/w" -w /w node:22-alpine sh -c "npm ci && npm run build"; \
+	  docker run --rm -v "$$PWD/frontend:/w" -v billing-ledger-node-modules:/w/node_modules -w /w node:22-alpine \
+	    sh -c "npm ci --no-audit --no-fund && npm run build"; \
 	else \
 	  mkdir -p frontend/dist && echo "<p>UI not built yet</p>" > frontend/dist/index.html; \
 	fi

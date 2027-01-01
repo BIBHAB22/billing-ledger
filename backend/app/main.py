@@ -379,6 +379,14 @@ async def get_reconciliation(tenant: TenantDep):
 
 
 # --- UI: ledger explorer ---------------------------------------------------
+@app.get("/v1/tenant")
+async def get_tenant(tenant: TenantDep):
+    async with db.tenant_tx(tenant.id) as conn:
+        row = await (await conn.execute("SELECT id, name, currency, fy_start_month FROM tenants")).fetchone()
+    return row
+
+
+
 @app.get("/v1/ledger/summary")
 async def ledger_summary(tenant: TenantDep, as_of: datetime | None = None):
     """Size of the ledger, and how much of it was known at `as_of` (time view)."""
