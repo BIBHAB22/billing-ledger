@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, shortId, when, whenShort, type Entry, type Filters, type LedgerSummary, type Txn } from "./api";
 import { Icon } from "./Icon";
 import { InvoicePanel } from "./InvoicePanel";
+import { ExportMenu } from "./ExportMenu";
 import { Pager } from "./Pager";
 import { useLedger } from "./useLedger";
 import { usePagedLedger } from "./usePagedLedger";
@@ -161,11 +162,16 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
           <h1>{title}</h1>
           <p className="muted">Every ledger transaction, hash-chained and append-only.</p>
         </div>
+        <div className="row">
+        <ExportMenu dataset="ledger" params={{ ...filters, upto_seq: asOf ? visibleSeq : undefined }}
+                    note={`${filtered ? "Matching" : "All"} transactions${asOf ? " known at the chosen time" : ""}` +
+                          `${!filtered ? ` (${visibleSeq.toLocaleString()} rows)` : ""}, with the filters shown.`} />
         <div className="seg small" role="radiogroup" aria-label="How to browse">
           <button role="radio" aria-checked={mode === "pages"} className={mode === "pages" ? "on" : ""}
                   onClick={() => { setMode("pages"); localStorage.setItem("ledgerMode", "pages"); }}>Pages</button>
           <button role="radio" aria-checked={mode === "scroll"} className={mode === "scroll" ? "on" : ""}
                   onClick={() => { setMode("scroll"); localStorage.setItem("ledgerMode", "scroll"); }}>Continuous scroll</button>
+        </div>
         </div>
       </header>
       <TimeBar asOf={asOf} setAsOf={setAsOf} summary={summary} hidden={hidden} />

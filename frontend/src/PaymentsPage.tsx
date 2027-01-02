@@ -2,6 +2,7 @@
 // Every difference comes with the system's own explanation and next action.
 import { useEffect, useState } from "react";
 import { api, ApiError, money, shortId } from "./api";
+import { ExportMenu } from "./ExportMenu";
 import { Icon } from "./Icon";
 
 interface Item {
@@ -47,7 +48,10 @@ export function PaymentsPage() {
           <h1>Payments</h1>
           <p className="muted">Our payment records reconciled with the payment provider's, now.</p>
         </div>
-        <button onClick={load} disabled={loading}>{loading ? "Reconciling…" : "Reconcile again"}</button>
+        <div className="row">
+          <ExportMenu dataset="payments" note="Every payment with its status, attempts and provider charge id." />
+          <button onClick={load} disabled={loading}>{loading ? "Reconciling…" : "Reconcile again"}</button>
+        </div>
       </header>
       {error && (
         <section className="card danger-zone" role="alert">

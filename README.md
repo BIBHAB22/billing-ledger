@@ -80,6 +80,23 @@ Stop the Docker workers first (`docker compose stop worker1 worker2`) if you
 want your own worker to take every job. Ports are overridable, e.g.
 `make dev-api DEV_API_PORT=9000`.
 
+## Downloads (CSV and Excel)
+
+Ledger, Invoices, Customers and Payments each have an **Export** button with two formats:
+
+- **CSV**: any size, streamed as it is read (the whole 2.7M-transaction ledger is about 800 MB and starts
+  downloading at once). It starts with a UTF-8 byte-order mark so Excel shows ₹ and names correctly.
+- **Excel (.xlsx)**: numbers stay numbers. Excel sheets stop at 1,048,576 rows; a bigger export says where
+  it stopped and points to CSV.
+
+The ledger export uses the filters and the "as known at" time shown on screen. The customers export holds
+decrypted names and emails, so treat the file as personal data.
+
+How: the page asks `POST /v1/exports` for a link signed with HMAC that is valid for two minutes and names
+the tenant, the data set and the filters; the browser then downloads `GET /v1/exports/download?token=…`
+natively. Any API process can check the link, and the rows are read inside the tenant's own transaction,
+so row-level security applies as everywhere else.
+
 ## Demos
 
 ```bash

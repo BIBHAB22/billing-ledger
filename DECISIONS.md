@@ -145,6 +145,16 @@ and read-only except for the job table.
 - **A resumed close starts at the next customer.** Each customer's digest is
   stored with its invoice, so the run's result hash does not require
   re-planning customers already done.
+- **Downloads go through a short-lived signed link**, not a file built in the
+  page. A browser can only save a response it fetched itself if the whole file
+  sits in memory first, which fails at hundreds of megabytes. The link carries
+  the tenant, the data set and the filters, signed with HMAC and valid for two
+  minutes, so the key never appears in a URL, any API process can serve it,
+  and a leaked link is useless soon after.
+- **CSV streams; Excel is capped.** CSV is written row by row from a
+  server-side cursor, so memory stays flat at any size. Excel files are built
+  with openpyxl's write-only mode in a temporary file and stop at Excel's own
+  row limit, saying so in the last row.
 
 ## Approaches considered and rejected
 - **A Postgres `SEQUENCE` for invoice numbers.** Fast, but sequences are not

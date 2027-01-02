@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, money } from "./api";
 import { Avatar } from "./Avatar";
+import { ExportMenu } from "./ExportMenu";
 import { InvoicePanel } from "./InvoicePanel";
 import { Pager } from "./Pager";
 
@@ -106,6 +107,7 @@ export function InvoicesPage({ openCustomer }: { openCustomer: (id: string) => v
         </div>
         <div className="row">
           {data?.years.map((y) => <span key={y.fy} className="badge">FY {y.fy}: {y.count.toLocaleString()}</span>)}
+          <ExportMenu dataset="invoices" note={data ? `All ${data.total.toLocaleString()} invoices, newest first.` : undefined} />
         </div>
       </header>
       <form className="toolbar" onSubmit={doGoto}>

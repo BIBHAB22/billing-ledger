@@ -579,3 +579,51 @@ async def close_run_events(run_id: UUID, tenant: TenantDep, request: Request):
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# --- Downloads (CSV / Excel) ----------------------------------------------
+class ExportIn(BaseModel):
+    dataset: str
+    format: str = "csv"
+    params: dict = Field(default_factory=dict)
+
+
+@app.post("/v1/exports")
+async def create_export(body: ExportIn, tenant: TenantDep):
+    """A signed, two-minute download link for one export, so the browser can
+    download natively however large the file (see services/exports.py)."""
+    from .services import exports
+    allowed = {"kind", "account", "customer_id", "eff_from", "eff_to", "upto_seq", "q"}
+    params = {k: v for k, v in body.params.items() if k in allowed and v not in (None, "")}
+    try:
+        token = exports.make_token(tenant.id, body.dataset, body.format, params)
+    except exports.ExportError as e:
+        raise HTTPException(422, str(e))
+    return {"url": f"/v1/exports/download?token={token}", "expires_in": exports.TTL_SECONDS,
+            "filename": f"{body.dataset}-{date.today().isoformat()}.{body.format}"}
+
+
+@app.get("/v1/exports/download")
+async def download_export(token: str):
+    from fastapi.responses import StreamingResponse
+
+    from .services import exports
+    try:
+        claims = exports.read_token(token)
+    except exports.ExportError as e:
+        raise HTTPException(403, str(e))
+    tenant_id, dataset, fmt, params = claims["t"], claims["d"], claims["f"], claims["p"]
+    name = f"{dataset}-{date.today().isoformat()}.{fmt}"
+    if fmt == "csv":
+        return StreamingResponse(exports.stream_csv(tenant_id, dataset, params), media_type="text/csv; charset=utf-8",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    f, rows, cut = await exports.build_xlsx(tenant_id, dataset, params)
+
+    def chunks():
+        with f:
+            while block := f.read(256 * 1024):
+                yield block
+    return StreamingResponse(chunks(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                      "X-Rows": str(rows), "X-Truncated": "yes" if cut else "no"})
+
