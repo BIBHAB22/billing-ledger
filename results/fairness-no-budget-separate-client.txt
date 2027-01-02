@@ -1,0 +1,18 @@
+load test against http://lb/api: 5 tenants, 9,961,162 ledger entries
+
+[fairness] victim Orchid Health, noisy Bluebird Logistics, 30s per phase
+  B alone          n=450 p50=13.4ms p95=19.4ms p99=26.6ms max=71.0ms codes={200: 450}
+  B with A at 10x  n=450 p50=5.2ms p95=8.8ms p99=20.6ms max=56.2ms codes={200: 450}
+  A at 10x         n=3000 p50=4.5ms p95=7.0ms p99=10.7ms max=55.3ms codes={200: 3000}
+  => PASS  Fairness: B p95 19 -> 9 ms (-55%), p50 13 -> 5 ms; B errors 0; A got 0 x 429 of 3000  (target: noisy tenant at 10x adds <= 25% to others' response time)
+  B with A flooding n=450 p50=13.2ms p95=82.9ms p99=149.1ms max=180.4ms codes={200: 450}
+  A flooding       n=6370 p50=313.9ms p95=388.3ms p99=460.8ms max=753.1ms codes={200: 3663, 429: 2707}  (~61,050 events/s accepted for A)
+  => n/a   Fairness (flood, info): B p95 19 -> 83 ms (+326%); B errors 0; A got 2707 x 429 of 6370  (target: B's p95 while A sends as fast as it can)
+  => n/a   Recovery: measured by `make chaos`  (target: work resumes after any single process is killed)
+
+====================================================================================================
+RESULTS  2027-01-02 14:59Z  entries=9,961,162
+PASS  Fairness                 B p95 19 -> 9 ms (-55%), p50 13 -> 5 ms; B errors 0; A got 0 x 429 of 3000
+n/a   Fairness (flood, info)   B p95 19 -> 83 ms (+326%); B errors 0; A got 2707 x 429 of 6370
+n/a   Recovery                 measured by `make chaos`
+{"results": [{"area": "Fairness", "target": "noisy tenant at 10x adds <= 25% to others' response time", "measured": "B p95 19 -> 9 ms (-55%), p50 13 -> 5 ms; B errors 0; A got 0 x 429 of 3000", "passed": true}, {"area": "Fairness (flood, info)", "target": "B's p95 while A sends as fast as it can", "measured": "B p95 19 -> 83 ms (+326%); B errors 0; A got 2707 x 429 of 6370", "passed": null}, {"area": "Recovery", "target": "work resumes after any single process is killed", "measured": "measured by `make chaos`", "passed": null}]}
