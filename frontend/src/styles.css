@@ -582,3 +582,39 @@ main { overflow: hidden; }
 .exportmenu .menu button:hover:not(:disabled) { background: var(--hover); }
 .menu-note { margin: 6px 10px 4px; }
 
+/* Assistant panel */
+.askpanel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(440px, calc(100vw - 24px)); z-index: 40;
+  display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .45); overflow: hidden; }
+.askpanel > header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.askpanel > header > div { display: flex; flex-direction: column; }
+.askpanel .mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
+  background: var(--accent); color: #fff; }
+.askpanel .chat { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.askpanel .empty { display: flex; flex-direction: column; gap: 8px; }
+.askpanel .suggest { text-align: left; white-space: normal; }
+.askpanel .msg { max-width: 92%; line-height: 1.5; font-size: 14px; }
+.askpanel .msg p { margin: 0 0 8px; }
+.askpanel .msg p:last-child { margin-bottom: 0; }
+.askpanel .msg ul, .askpanel .msg ol { margin: 4px 0 8px; padding-left: 20px; }
+.askpanel .msg h4 { margin: 8px 0 4px; font-size: 14px; }
+.askpanel .msg code { font-size: 12.5px; background: var(--hover); padding: 1px 5px; border-radius: 5px; }
+.askpanel .msg.user { align-self: flex-end; background: var(--accent); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; }
+.askpanel .msg.user p { margin: 0; }
+.askpanel .msg.assistant { align-self: flex-start; }
+.askpanel .msg.err { color: var(--bad, #e5484d); }
+.askpanel .msg.status { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+.askpanel .tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.askpanel .tools .badge { font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; }
+.askpanel .mdtable { overflow-x: auto; margin: 6px 0 8px; }
+.askpanel .mdtable table { border-collapse: collapse; font-size: 13px; width: 100%; }
+.askpanel .mdtable th, .askpanel .mdtable td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.askpanel .ask { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); align-items: flex-end; }
+.askpanel .ask textarea { flex: 1; resize: none; font: inherit; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.dots { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite ease-in-out; }
+@keyframes pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.askpanel .followups { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.askpanel .followups .suggest { font-size: 12.5px; padding: 5px 10px; border-radius: 999px; }
+.askpanel > header button { white-space: nowrap; flex: none; }
+.askpanel > header > div { min-width: 0; }

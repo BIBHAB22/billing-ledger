@@ -155,6 +155,17 @@ and read-only except for the job table.
   server-side cursor, so memory stays flat at any size. Excel files are built
   with openpyxl's write-only mode in a temporary file and stop at Excel's own
   row limit, saying so in the last row.
+- **The assistant uses retrieval and answer templates, not an AI model.** A
+  language model would need an API key and would send tenants' figures and
+  names to an outside service; it can also state a wrong number fluently,
+  which a billing system cannot afford. Here each answer is a query over the
+  tenant's own data plus a template, so it is exact, repeatable, free and
+  testable word for word. The price is a fixed set of question kinds, matched
+  by what the question names and by keywords; anything else gets the list.
+- **The assistant only reads**, inside the tenant's transaction with row-level
+  security like the pages. "Who owes the most" sums every customer's
+  receivable in the ledger (4.5 s over 5.4M entries), because the ledger is
+  the record; a maintained per-customer balance would make it instant.
 
 ## Approaches considered and rejected
 - **A Postgres `SEQUENCE` for invoice numbers.** Fast, but sequences are not

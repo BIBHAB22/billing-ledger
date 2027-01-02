@@ -84,7 +84,7 @@ export function LedgerPage({ asOf, setAsOf, filters, setFilters, openCustomer, t
         setOpened(null);
         (document.querySelector(".vviewport") as HTMLElement | null)?.focus();
       }
-      if (e.key === "/" && !typing) {
+      if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey) {   // Ctrl+/ opens the assistant
         e.preventDefault();
         (document.getElementById("filter-kind") as HTMLElement | null)?.focus();
       }

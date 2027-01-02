@@ -627,3 +627,18 @@ async def download_export(token: str):
                              headers={"Content-Disposition": f'attachment; filename="{name}"',
                                       "X-Rows": str(rows), "X-Truncated": "yes" if cut else "no"})
 
+
+# --- Assistant (read-only questions about this tenant's data) -------------
+class AssistantIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/v1/assistant")
+async def ask_assistant(body: AssistantIn, tenant: TenantDep):
+    """Answers from the tenant's own data with retrieval and answer templates,
+    no language model (see services/assistant.py). Streams server-sent events."""
+    from fastapi.responses import StreamingResponse
+
+    from .services import assistant
+    return StreamingResponse(assistant.answer(tenant, body.question), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
