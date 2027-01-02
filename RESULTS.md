@@ -29,7 +29,7 @@ Fairness re-run with warm-up and a flood phase: [`results/fairness.txt`](results
 | Balance on a past date | p95 < 300 ms at 10M entries | p95 55 ms on a warm cache, 147 ms in the full run right after `make verify`; 0 of 50 answers differ from a plain SUM (see bottleneck below) | PASS |
 | Concurrent invoicing | 200 simultaneous for one client | 200/200 created, numbers 3001..3200 contiguous, 0 duplicates, 0 server errors; the whole financial year is gapless in the database | PASS |
 | Fairness | a client at 10x normal load adds <= 25% to others | victim p95 22 ms alone, 11 ms with the other client at 10x | PASS, but see below |
-| Fairness under flood (our own, harder test) | | victim p95 22 ms -> **574 ms** while one client sends as fast as 64 connections allow | **FAIL** |
+| Fairness under flood (our own, harder test) | | victim p95 22 ms -> **574 ms** while one client sends as fast as 64 connections allow. With the per-tenant event budget added on 2 Jan: the flooding client is held to ~6,500 events/s (was ~69,000), but the victim's p95 is still **568 ms** | **FAIL** |
 | Recovery | work resumes after any single process is killed | `make chaos`: 16 crashes in 2 minutes (API processes, workers, database, load balancer) during ingestion, invoicing, payments and a 4,000-customer close; every check passes, nothing repaired by hand; clients waited at most 3.2 s; the close paused at most 17 s (the 15 s worker lease). See [Recovery](#recovery-make-chaos) | PASS |
 
 **How "normal load" is defined.** The victim (Orchid Health) sends 10
@@ -47,10 +47,37 @@ gets about 69,000 events/s accepted and 2,079 of 6,245 requests rejected with
 429, and the victim's p95 rises from 22 ms to 574 ms (p99 1.1 s), with no
 errors. The limit counts concurrent requests per tenant (3 per API process),
 not the work in them: 9 concurrent batches of 500 events still take all of
-the database's 1.5 CPUs. The fix would be to budget by events (a per-tenant token
-bucket sized in events/s, shared through the database or split across API
-processes) and to cap a tenant's share of each process's DB pool. Not done
-yet; recorded in FAILURES.md when that is written.
+the database's 1.5 CPUs.
+
+**Event budget added (2 Jan 2027), and what it did and did not fix.** Each
+API process now charges an ingestion batch its number of events against a
+per-tenant token bucket (6,000 events/s per tenant in total, split over the 3
+processes, burst 5,000; `app/fairness.py`), and refuses a repeat of a batch it
+just refused before reading its body. Raw output:
+[`results/fairness-budget.txt`](results/fairness-budget.txt).
+
+| Flood phase | Before | With the event budget |
+|---|---|---|
+| Events/s accepted for the flooding client | ~69,000 | ~6,500 |
+| Its requests refused with 429 | 2,079 of 6,245 | 9,489 of 9,879 |
+| Victim p95 / p99 | 574 ms / 1.1 s | 568 ms / 1.0 s |
+| Victim errors | 0 | 0 |
+
+So the budget does what it says: the flooding client's database work drops
+about tenfold. The victim's latency does not improve, so that work was not
+the main cause. The normal 10x test still passes (victim p95 23 -> 12 ms, 0 of
+3,000 refused). Two other attempts, measured and kept as raw output:
+checking the budget only after parsing the body gave 799 ms
+([`results/fairness-budget-parse-first.txt`](results/fairness-budget-parse-first.txt)); adding a
+60 requests/s per-key cap in nginx gave 511 ms but refused 1,141 of 3,000
+requests from the normal 10x client
+([`results/fairness-budget-nginx-cap.txt`](results/fairness-budget-nginx-cap.txt)), so it
+was removed. What is left to explain the victim's latency is not confirmed.
+Two candidates: the load balancer has 0.15 CPU and still has to receive
+about 330 requests/s of 90 KB bodies, and the load client sends the victim's
+requests from the same Python process as the 64 flooding connections, so part
+of the measured time may be spent in the client. Next step: run the victim
+from a separate process, and watch the load balancer's CPU during the flood.
 
 ## Issuing invoices while the database is down
 

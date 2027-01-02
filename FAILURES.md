@@ -5,7 +5,7 @@ do about it. All three are known, not hypothetical; the first was measured.
 
 ## 1. One client flooding the system slows everyone else
 
-**What breaks.** The fairness guard limits how many ingestion requests a
+**What breaks.** The fairness guard limited how many ingestion requests a
 tenant may have *open at once* (3 per API process, so 9 in total), not how
 much work those requests carry. A tenant sending batches of 500 events as
 fast as 64 connections allow still keeps the database busy with 9 large
@@ -22,10 +22,20 @@ happen (the system has headroom), so the target passes.
 - Database CPU and active connections by tenant (`pg_stat_activity` with the
   tenant set as `application_name`).
 
+**Since then (2 Jan 2027).** A per-tenant budget in events per second is in
+place (`app/fairness.py`): the flooding client now gets ~6,500 events/s
+accepted instead of ~69,000. The victim's p95 under the flood is still
+568 ms, so the database work was not the main cause (RESULTS.md, "Event
+budget added"). The remaining cause is not confirmed; the likely ones are
+the load balancer's 0.15 CPU receiving the flood's request bodies, and the
+load client measuring the victim from the same process as the flood.
+
 **What to do.**
-- Budget by work, not by request: a token bucket per tenant in events per
-  second, shared by all API processes (in PostgreSQL or Redis), so a 500-event
-  batch costs 500 tokens.
+- Done: budget by work, not by request (a token bucket per tenant in events
+  per second, split across the API processes). A shared bucket in PostgreSQL
+  or Redis would make it exact when traffic is uneven across processes.
+- Measure the victim from a separate process and watch the load balancer's
+  CPU, to find where the remaining time goes.
 - Cap each tenant's share of every API process's connection pool (today the
   cap applies to ingestion only).
 - Beyond that, take ingestion off the request path: accept into a per-tenant
