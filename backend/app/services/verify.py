@@ -50,12 +50,20 @@ def _verify_chain(conn: psycopg.Connection) -> list[Finding]:
          ORDER BY t.tenant_id, t.seq""")
     tenant = None
     expect_seq, prev = 1, GENESIS
+    last_rec = None  # recorded_at of the previous transaction of this tenant
     for r in cur:
         tid = str(r["tenant_id"])
         if tid != tenant:
             if tenant is not None:
                 seen_last[tenant] = (expect_seq - 1, prev)
-            tenant, expect_seq, prev = tid, 1, GENESIS
+            tenant, expect_seq, prev, last_rec = tid, 1, GENESIS, None
+        # recorded_at is stamped under the ledger head lock, so it must never go
+        # down as seq goes up. If it does, the database clock stepped backwards,
+        # and "as known at" views and rollup sealing can no longer be trusted.
+        if last_rec is not None and r["recorded_at"] < last_rec:
+            out.append(Finding("clock", tid, f"seq {r['seq']}: recorded_at {r['recorded_at']} is earlier "
+                                             f"than the previous transaction's {last_rec} (clock went backwards)"))
+        last_rec = r["recorded_at"]
         if r["seq"] != expect_seq:
             out.append(Finding("chain", tid, f"sequence gap: expected {expect_seq}, found {r['seq']} "
                                              f"(transactions {expect_seq}..{r['seq'] - 1} missing)"))

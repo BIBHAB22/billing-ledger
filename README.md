@@ -48,7 +48,7 @@ A clean checkout needs nothing else.
 | `make seed SEED=n SIZE=small\|medium\|large\|<entries>` | Repeatable data: same seed and size give identical data, down to every ledger hash |
 | `make load` | Load test against every target; prints PASS/FAIL, raw output in `results/raw/` (`LOAD_ARGS="--duration 60"` for a shorter ingestion run) |
 | `make chaos` | Crash API processes, workers, the database, the provider and nginx at random during real work, then check every financial rule (`SEED=7`, `CHAOS_ARGS="--duration 300"`) |
-| `make verify` | Ledger balances and hash chain, anchors outside the database, gapless invoices, payments posted once, rollups, closes recalculate identically |
+| `make verify` | Ledger balances and hash chain, clock never going backwards, anchors outside the database, gapless invoices, payments posted once, rollups, closes recalculate identically |
 | `make test` | Unit, property-based and integration tests (in Docker) |
 
 Other: `make down` (stop, keep data), `make clean` (stop and **delete all

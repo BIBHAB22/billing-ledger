@@ -94,8 +94,10 @@ idempotent and resumable); timeliness is not.
 - **Clock going backwards.** `recorded_at` is assumed to grow within a tenant
   (it is stamped under the ledger head lock), and rollup sealing assumes the
   clock does not step back past a month boundary. A large backwards step on
-  the database host would break both assumptions. Detect: a `make verify`
-  check that `recorded_at` never decreases with `seq` (not yet written).
+  the database host would break both assumptions. Detect: `make verify`
+  checks that `recorded_at` never decreases as `seq` grows within a tenant,
+  and reports any step back as a `clock` finding. It detects the problem; it
+  does not repair it.
 - **Provider lookup race.** If a first charge attempt is still in flight at
   the provider when the retry's lookup runs, the retry can send a second call
   with the same key. The provider's idempotency on that key still yields one

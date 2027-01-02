@@ -85,6 +85,9 @@ def tamper(owner, sql, *args):
     ("DELETE FROM ledger_entries WHERE tenant_id = %s AND txn_seq = 3; "
      "DELETE FROM ledger_transactions WHERE tenant_id = %s AND seq = 3", "newest transactions removed"),
     ("UPDATE ledger_transactions SET effective_date = effective_date - 1 WHERE tenant_id = %s AND seq = 1", "altered"),
+    # A database clock that steps back stamps a later transaction with an earlier time.
+    ("UPDATE ledger_transactions SET recorded_at = recorded_at - interval '1 hour' WHERE tenant_id = %s AND seq = 3",
+     "clock went backwards"),
 ])
 async def test_tampering_is_detected(tenant, owner, attack, expect):
     cust = str(uuid4())
