@@ -29,7 +29,7 @@ Fairness re-run with warm-up and a flood phase: [`results/fairness.txt`](results
 | Balance on a past date | p95 < 300 ms at 10M entries | p95 55 ms on a warm cache, 147 ms in the full run right after `make verify`; 0 of 50 answers differ from a plain SUM (see bottleneck below) | PASS |
 | Concurrent invoicing | 200 simultaneous for one client | 200/200 created, numbers 3001..3200 contiguous, 0 duplicates, 0 server errors; the whole financial year is gapless in the database | PASS |
 | Fairness | a client at 10x normal load adds <= 25% to others | victim p95 22 ms alone, 11 ms with the other client at 10x | PASS, but see below |
-| Fairness under flood (our own, harder test) | | victim p95 22 ms -> **574 ms** while one client sends as fast as 64 connections allow | **FAIL** |
+| Fairness under flood (our own, harder test) | | victim p95 22 ms alone -> **10 ms** while one client sends as fast as 64 connections allow, with the per-tenant event budget (2 Jan). Without the budget, same test: 83 ms. The first runs of this test (574 ms) were mostly time spent inside the load client; see below | PASS (after fix) |
 | Recovery | work resumes after any single process is killed | `make chaos`: 16 crashes in 2 minutes (API processes, workers, database, load balancer) during ingestion, invoicing, payments and a 4,000-customer close; every check passes, nothing repaired by hand; clients waited at most 3.2 s; the close paused at most 17 s (the 15 s worker lease). See [Recovery](#recovery-make-chaos) | PASS |
 
 **How "normal load" is defined.** The victim (Orchid Health) sends 10
@@ -47,10 +47,41 @@ gets about 69,000 events/s accepted and 2,079 of 6,245 requests rejected with
 429, and the victim's p95 rises from 22 ms to 574 ms (p99 1.1 s), with no
 errors. The limit counts concurrent requests per tenant (3 per API process),
 not the work in them: 9 concurrent batches of 500 events still take all of
-the database's 1.5 CPUs. The fix would be to budget by events (a per-tenant token
-bucket sized in events/s, shared through the database or split across API
-processes) and to cap a tenant's share of each process's DB pool. Not done
-yet; recorded in FAILURES.md when that is written.
+the database's 1.5 CPUs.
+
+**Event budget added, and the measurement fixed (2 Jan 2027).** Each API
+process now charges an ingestion batch its number of events against a
+per-tenant token bucket (6,000 events/s per tenant in total, split over the 3
+processes, burst 5,000; `app/fairness.py`), and refuses a repeat of a batch it
+just refused before reading its body.
+
+With only that change the victim's p95 under the flood stayed at 568 ms
+([`results/fairness-budget.txt`](results/fairness-budget.txt)), although the
+flooding client was held to ~6,500 events/s. `docker stats` during the flood
+showed why: the load client was at 100% CPU while the API processes were at
+about 5%, the database about 20% and the load balancer about 6%. The victim's
+requests were sent from the same Python event loop as the 64 flooding
+connections, so most of the measured time was spent waiting inside the load
+client. `make load` now runs the flood in its own process. Same test, both
+ways, raw output kept:
+
+| Flood phase (flood in its own process) | Without the budget | With the budget |
+|---|---|---|
+| Events/s accepted for the flooding client | ~61,000 | ~6,500 |
+| Victim p95 / p99 | 83 ms / 149 ms | **10 ms / 25 ms** |
+| Victim errors | 0 | 0 |
+| Raw output | [`fairness-no-budget-separate-client.txt`](results/fairness-no-budget-separate-client.txt) | [`fairness-budget-separate-client.txt`](results/fairness-budget-separate-client.txt) |
+
+So the budget is what keeps the victim fast (83 -> 10 ms), and the earlier
+574 ms mostly measured the load client, not the system. The normal 10x test
+still passes (victim p95 22 -> 11 ms, 0 of 3,000 refused). Two attempts made
+before the measurement was fixed are kept too: checking the budget after
+parsing the body ([`fairness-budget-parse-first.txt`](results/fairness-budget-parse-first.txt))
+and a 60 requests/s per-key cap in nginx, removed because it refused 1,141 of
+3,000 requests from the normal 10x client
+([`fairness-budget-nginx-cap.txt`](results/fairness-budget-nginx-cap.txt)).
+Limit: the bucket is per API process, so a tenant whose traffic lands unevenly
+on the processes gets a little more or less than 6,000 events/s in total.
 
 ## Issuing invoices while the database is down
 

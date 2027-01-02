@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, fairness
 from .services import customers, ingest, invoicing, ledger, spool
 from .services.tenancy import Tenant, tenant_for_key
 
@@ -28,6 +28,31 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Billing ledger", lifespan=lifespan)
+
+
+class ShedOverBudget:
+    """Plain ASGI middleware: a POST /v1/usage from a tenant whose event budget
+    is already empty gets 429 before its body is read or parsed. Without this,
+    a flood still cost the API processes the JSON parsing of every rejected
+    batch. Plain ASGI rather than @app.middleware so streamed downloads and the
+    assistant's event stream pass through untouched."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"].endswith("/v1/usage"):
+            auth = dict(scope["headers"]).get(b"authorization", b"").decode()
+            if auth[:7].lower() == "bearer ":
+                tenant = await tenant_for_key(auth[7:].strip())
+                if tenant is not None and (wait := event_budget.empty(tenant.id)):
+                    await JSONResponse({"detail": "over this tenant's ingestion budget"}, status_code=429,
+                                       headers={"Retry-After": str(wait)})(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(ShedOverBudget)
 
 
 @app.exception_handler(PoolTimeout)
@@ -65,6 +90,8 @@ TenantDep = Annotated[Tenant, Depends(current_tenant)]
 # with Retry-After, so its burst cannot starve other tenants' requests.
 PER_TENANT = 3
 _slots: dict[UUID, asyncio.Semaphore] = {}
+# ...and, on top of that, a budget in events per second (app/fairness.py).
+event_budget = fairness.EventBudget()
 
 
 @asynccontextmanager
@@ -123,6 +150,13 @@ async def post_usage(body: BatchIn, tenant: TenantDep):
     for e in body.events:
         if e.occurred_at.tzinfo is None:
             raise HTTPException(422, f"event {e.event_id}: occurred_at needs a timezone")
+    # Charge the batch its size in events first: a flood is turned away here,
+    # before it takes a connection (see app/fairness.py).
+    wait = event_budget.check(tenant.id, len(body.events))
+    if wait:
+        raise HTTPException(429, f"over this tenant's ingestion budget of "
+                                 f"{fairness.EVENTS_PER_SECOND:,.0f} events/s",
+                            headers={"Retry-After": str(wait)})
     async with tenant_slot(tenant.id):
         async with db.tenant_tx(tenant.id) as conn:
             return await ingest.ingest(conn, tenant.id, [ingest.EventIn(**e.model_dump()) for e in body.events])

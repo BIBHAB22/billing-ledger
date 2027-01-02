@@ -28,6 +28,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import multiprocessing
 import random
 import secrets
 import sys
@@ -327,17 +328,21 @@ async def scenario_fairness(client: httpx.AsyncClient, tenants: list[TenantInfo]
     # that actually exercises the per-tenant limit (429 + Retry-After).
     flooded, flood = Stats(), Stats()
     ingest, read = victim(flooded)
-    stop = asyncio.Event()
 
-    async def hammer() -> None:
-        while not stop.is_set():
-            await timed(client, flood, "POST", "/v1/usage", headers=auth(a),
-                        json={"events": make_events(a, rng, 500, f"fair-{run}-f", counter)})
-
-    hammers = [asyncio.create_task(hammer()) for _ in range(64)]
+    # The flood runs in its own OS process. Generating and sending 500-event
+    # batches over 64 connections keeps one Python event loop at 100% CPU; when
+    # the victim shared that loop, its measured latency was mostly time spent
+    # waiting inside the load client (seen with docker stats: client 100%,
+    # API processes ~5%, database ~20%).
+    ctx = multiprocessing.get_context("fork")
+    q = ctx.Queue()
+    proc = ctx.Process(target=_flood_process, args=(str(client.base_url), a, phase_seconds, f"fair-{run}-f", q))
+    proc.start()
     await asyncio.gather(paced(10, phase_seconds, ingest), paced(5, phase_seconds, read))
-    stop.set()
-    await asyncio.gather(*hammers)
+    codes, lats = await asyncio.to_thread(q.get)
+    await asyncio.to_thread(proc.join)
+    flood.codes.update(codes)
+    flood.latencies.extend(lats)
     accepted = flood.codes.get(200, 0) * 500 / phase_seconds
     growth_f = (flooded.pct(95) / alone.pct(95) - 1) * 100
     print(f"  B with A flooding {flooded.summary()}")
@@ -345,6 +350,23 @@ async def scenario_fairness(client: httpx.AsyncClient, tenants: list[TenantInfo]
     report("Fairness (flood, info)", "B's p95 while A sends as fast as it can",
            f"B p95 {alone.pct(95):.0f} -> {flooded.pct(95):.0f} ms ({growth_f:+.0f}%); B errors "
            f"{flooded.server_errors}; A got {flood.codes.get(429, 0)} x 429 of {sum(flood.codes.values())}", None)
+
+
+def _flood_process(base_url: str, a: "TenantInfo", seconds: float, prefix: str, q) -> None:
+    """Child process for the flood phase: 64 connections sending 500-event batches."""
+    async def go() -> None:
+        stats, rng, counter = Stats(), random.Random(), [0]
+        limits = httpx.Limits(max_connections=64, max_keepalive_connections=64)
+        async with httpx.AsyncClient(base_url=base_url, timeout=30, limits=limits) as c:
+            stop = time.perf_counter() + seconds
+
+            async def hammer() -> None:
+                while time.perf_counter() < stop:
+                    await timed(c, stats, "POST", "/v1/usage", headers=auth(a),
+                                json={"events": make_events(a, rng, 500, prefix, counter)})
+            await asyncio.gather(*[hammer() for _ in range(64)])
+        q.put((dict(stats.codes), stats.latencies))
+    asyncio.run(go())
 
 
 async def scenario_ingestion(client: httpx.AsyncClient, tenants: list[TenantInfo], rng: random.Random,
